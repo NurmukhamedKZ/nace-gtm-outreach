@@ -27,7 +27,8 @@ export default async function Insights() {
     all<Record<string, number>>(`SELECT
       (SELECT count(*) FROM signals) signals,
       (SELECT count(*) FROM leads) leads,
-      (SELECT count(*) FROM leads WHERE status<>'skipped') kept,
+      (SELECT count(*) FROM leads WHERE status<>'new') processed,
+      (SELECT count(*) FROM leads WHERE status NOT IN ('new','skipped')) fit,
       (SELECT count(DISTINCT lead_id) FROM drafts) drafted,
       ${distinct('approved')} approved,
       ${distinct('sent')} sent,
@@ -37,7 +38,8 @@ export default async function Insights() {
       (SELECT count(DISTINCT lead_id) FROM drafts WHERE edited=1) edited`),
     all<Parameters<typeof confusion>[0][number]>('SELECT status, human_label, product, drex_fit FROM leads WHERE human_label IS NOT NULL'),
     all<{ reject_reason: string; n: number }>("SELECT coalesce(reject_reason,'other') reject_reason, count(*) n FROM leads WHERE status='rejected' GROUP BY 1 ORDER BY n DESC"),
-    all<{ cost: number | null; latency: number | null; n: number }>('SELECT sum(cost_usd) cost, sum(latency_ms) latency, count(*) n FROM leads'),
+    all<{ cost: number | null; latency: number | null; n: number }>(
+      "SELECT sum(cost_usd) cost, sum(latency_ms) latency, count(*) FILTER (WHERE status<>'new') n FROM leads"),
     all<{ product: string; leads: number; skipped: number; drafted: number; approved: number; sent: number; reply: number; score: number | null; cost: number }>(
       `SELECT coalesce(l.product,'—') product, count(*) leads, sum(l.status='skipped') skipped,
          sum(${HAS_DRAFT}) drafted, sum(${HAS('approved')}) approved, sum(${HAS('sent')}) sent, sum(${HAS('reply')}) reply,
@@ -50,12 +52,15 @@ export default async function Insights() {
   ])
 
   const funnel: [string, number, string?][] = [
-    ['signals', f.signals], ['leads', f.leads], ['not skipped', f.kept], ['drafted', f.drafted], ['approved', f.approved],
+    ['signals', f.signals], ['leads', f.leads], ['processed', f.processed], ['fit', f.fit], ['drafted', f.drafted],
+    ['approved', f.approved],
     ['sent', f.sent, f.sent - f.sent_real ? `${f.sent - f.sent_real} of them dry-run` : undefined],
     ['click', f.click], ['reply', f.reply],
   ]
   const c = confusion(labels)
   const avgSec = cost.n ? (cost.latency ?? 0) / cost.n / 1000 : 0
+  // everything spent, skipped leads included, per lead that got a draft
+  const draftSec = f.drafted ? (cost.latency ?? 0) / f.drafted / 1000 : 0
 
   return (
     <>
@@ -113,11 +118,12 @@ export default async function Insights() {
         </div>
       </section>
 
-      <section className="grid grid-cols-4 gap-3">
-        <Stat title="Cost per lead" value={cost.n ? `$${((cost.cost ?? 0) / cost.n).toFixed(4)}` : '—'} note={`total $${(cost.cost ?? 0).toFixed(4)} for ${cost.n} leads`} />
-        <Stat title="Time per lead" value={cost.n ? `${avgSec.toFixed(1)} s` : '—'} note={`total ${((cost.latency ?? 0) / 60000).toFixed(1)} min of pipeline`} />
-        <Stat title="Manual equivalent" value={`${((cost.n * MANUAL_MIN) / 60).toFixed(1)} h`} note={`${cost.n} leads × ~${MANUAL_MIN} min by hand`} />
-        <Stat title="Speed-up" value={avgSec ? `×${Math.round((MANUAL_MIN * 60) / avgSec)}` : '—'} note={`~${MANUAL_MIN} min by hand vs ${avgSec.toFixed(1)} s`} />
+      <section className="grid grid-cols-5 gap-3">
+        <Stat title="Cost per draft, all included" value={f.drafted ? `$${((cost.cost ?? 0) / f.drafted).toFixed(4)}` : '—'} note={`total $${(cost.cost ?? 0).toFixed(4)} (skipped leads too) / ${f.drafted} drafted`} />
+        <Stat title="Cost per lead" value={cost.n ? `$${((cost.cost ?? 0) / cost.n).toFixed(4)}` : '—'} note={`${cost.n} processed leads`} />
+        <Stat title="Time per lead" value={cost.n ? `${avgSec.toFixed(1)} s` : '—'} note={`model calls only, ${((cost.latency ?? 0) / 60000).toFixed(1)} min in total`} />
+        <Stat title="Manual equivalent" value={`${((f.drafted * MANUAL_MIN) / 60).toFixed(1)} h`} note={`${f.drafted} drafted × ~${MANUAL_MIN} min by hand`} />
+        <Stat title="Speed-up" value={draftSec ? `×${Math.round((MANUAL_MIN * 60) / draftSec)}` : '—'} note={`~${MANUAL_MIN} min by hand vs ${draftSec.toFixed(1)} s per draft, all included`} />
       </section>
 
       <section>

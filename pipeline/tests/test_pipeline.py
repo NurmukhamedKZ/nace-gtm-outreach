@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import httpx
+import libsql
 import pytest
 
 import db
@@ -27,9 +28,12 @@ def repo(**kw):
             "fork": 0, "archived": 0, "pushed_at": ago(1)} | kw
 
 
-@pytest.fixture
-def conn(tmp_path):
-    return db.connect(f"file:{tmp_path}/t.db")
+@pytest.fixture(params=["sqlite3", "libsql"])
+def conn(tmp_path, request):
+    """Every database test runs on both drivers: Turso goes through the libsql adapter."""
+    if request.param == "sqlite3":
+        return db.connect(f"file:{tmp_path}/t.db")
+    return db.setup(db.Turso(lambda: libsql.connect(f"{tmp_path}/t.db")))
 
 
 # --- filter ---
@@ -331,9 +335,11 @@ def rows(tmp_path, sql):
     return [dict(r) for r in db.connect(f"file:{tmp_path}/t.db").execute(sql)]
 
 
-@pytest.fixture
-def env(tmp_path, monkeypatch):
+@pytest.fixture(params=["sqlite3", "libsql"])
+def env(tmp_path, monkeypatch, request):
     monkeypatch.setenv("DATABASE_URL", f"file:{tmp_path}/t.db")
+    if request.param == "libsql":
+        monkeypatch.setattr(db, "connect", lambda url=None: db.setup(db.Turso(lambda: libsql.connect(f"{tmp_path}/t.db"))))
     monkeypatch.delenv("PUBLIC_BASE_URL", raising=False)
     return tmp_path
 
@@ -407,7 +413,9 @@ def test_one_failing_lead_stays_new_and_keeps_its_cost(env, monkeypatch):
 
 def test_suppressed_email_never_reaches_a_model(env, monkeypatch):
     fakes = Fakes(monkeypatch)
-    db.connect(f"file:{env}/t.db").execute("INSERT INTO suppression VALUES ('acme.io','domain',NULL)").connection.commit()
+    setup = db.connect(f"file:{env}/t.db")
+    setup.execute("INSERT INTO suppression VALUES ('acme.io','domain',NULL)")
+    setup.commit()
     run.main(["--only", "seed"])
     assert fakes.calls == []
     [lead] = rows(env, "SELECT * FROM leads")
@@ -418,9 +426,12 @@ def test_suppressed_email_never_reaches_a_model(env, monkeypatch):
 def test_fatal_error_is_recorded(env, monkeypatch):
     Fakes(monkeypatch)
     monkeypatch.delenv("OPENROUTER_API_KEY")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "schedule")
     with pytest.raises(llm.Fatal):
         run.main(["--only", "seed"])
-    assert "OPENROUTER_API_KEY" in rows(env, "SELECT error FROM pipeline_runs")[0]["error"]
+    [row] = rows(env, "SELECT error, stats FROM pipeline_runs")
+    assert "OPENROUTER_API_KEY" in row["error"]
+    assert json.loads(row["stats"])["trigger"] == "schedule"  # metrics.py counts cron runs by this
 
 
 def test_dashboard_can_write_while_models_are_working(env, monkeypatch):
@@ -448,7 +459,9 @@ def test_maintainers_and_vendor_staff_are_not_leads(env, monkeypatch):
     assert fakes.calls == []
 
     fakes.association, fakes.profile_email = "CONTRIBUTOR", "alice@berri.ai"
-    db.connect(f"file:{env}/t.db").execute("DELETE FROM cursors").connection.commit()
+    setup = db.connect(f"file:{env}/t.db")
+    setup.execute("DELETE FROM cursors")
+    setup.commit()
     run.main(["--only", "seed"])
     assert fakes.calls == []
     assert json.loads(rows(env, "SELECT drex_raw FROM leads")[0]["drex_raw"])["skip_reason"] == "vendor_staff"
@@ -586,3 +599,86 @@ def test_model_api_errors(monkeypatch, status, error):
     with pytest.raises(error) as caught:
         llm.post("https://x", "k", {})
     assert type(caught.value) is error
+
+
+def test_libsql_rows_behave_like_sqlite_rows(tmp_path):
+    conn = db.setup(db.Turso(lambda: libsql.connect(f"{tmp_path}/t.db")))
+    conn.execute("INSERT INTO suppression VALUES (:value,:kind,:reason)",
+                 {"reason": "r:x", "kind": "login", "value": "a", "unused": 1})
+    row = conn.execute("SELECT * FROM suppression WHERE value=:value", {"value": "a"}).fetchone()
+    assert (row[0], row["kind"], dict(row)["reason"]) == ("a", "login", "r:x")
+    assert [r["value"] for r in conn.execute("SELECT value FROM suppression")] == ["a"]
+    assert dict(conn.execute("SELECT value, kind FROM suppression").fetchall()) == {"a": "login"}
+    assert conn.execute("SELECT 1 FROM suppression WHERE value='nobody'").fetchone() is None
+    conn.rollback()
+    assert db.count(conn, "suppression") == 0
+
+
+def test_build_leads_never_holds_a_transaction_over_two_people(env):
+    """Turso kills a transaction after a few seconds: one person's writes per commit."""
+    conn = db.connect(f"file:{env}/t.db")
+    now = datetime.now(timezone.utc)
+    db.save_repo(conn, repo(pushed_at=rules.iso(now)))
+    for n in range(3):
+        db.upsert_signal(conn, sig(repo="acme/app", ref=f"f{n}", login=f"u{n}", url="u", snippet="s",
+                                   updated_at=rules.iso(now)))
+
+    class Spy:
+        open_writes = most = writes = 0
+
+        def execute(self, sql, params=()):
+            if not sql.startswith("SELECT"):
+                self.writes += 1
+                self.open_writes += 1
+                self.most = max(self.most, self.open_writes)
+            return conn.execute(sql, params)
+
+        def commit(self):
+            self.open_writes = 0
+            conn.commit()
+
+    spy = Spy()
+    todo, set_aside = run.build_leads(spy, {"u0", "u1", "u2"}, {"u1"}, now)
+    assert (len(todo), set_aside, spy.most) == (2, 1, 2)  # staff: insert and status in one commit
+
+    # nothing changed: the waiting leads are not rewritten (each write is a network round trip)
+    spy.writes = 0
+    todo, _ = run.build_leads(spy, set(), set(), now)
+    assert (len(todo), spy.writes) == (2, 0)
+
+
+def test_turso_reconnects_after_a_dead_stream():
+    class Dead:
+        def fail(self, *args):
+            raise ValueError("stream not found")
+
+        execute = commit = rollback = executescript = fail
+
+    class Alive:
+        def execute(self, sql, params):
+            class Cursor:
+                lastrowid, description = 0, (("one",),)
+
+                def fetchone(self):
+                    return (1,)
+
+            return Cursor()
+
+        def commit(self):
+            pass
+
+    opened = iter([Dead(), Alive()])
+    conn = db.Turso(lambda: next(opened))
+    with pytest.raises(ValueError):
+        conn.execute("SELECT 1")
+    assert conn.execute("SELECT 1").fetchone()["one"] == 1
+
+
+def test_a_killed_run_keeps_its_trigger(env, monkeypatch):
+    Fakes(monkeypatch)
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "schedule")
+    seen = []
+    monkeypatch.setattr(run, "pipeline", lambda conn, args, stats: seen.extend(
+        r[0] for r in conn.execute("SELECT stats FROM pipeline_runs").fetchall()))
+    run.main(["--only", "seed"])
+    assert json.loads(seen[0])["trigger"] == "schedule"  # written before the work, a timeout cannot lose it

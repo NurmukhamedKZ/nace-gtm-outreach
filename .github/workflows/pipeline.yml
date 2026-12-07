@@ -1,0 +1,40 @@
+name: pipeline
+
+on:
+  schedule:
+    - cron: "0 */3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# two runs at once would draft the same lead twice; a newer run waits for the current one
+concurrency:
+  group: pipeline
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pipeline/requirements.txt
+      - run: pip install -r pipeline/requirements.txt
+      - run: |
+          # without these the run would "succeed" into a throwaway file, with broken links or without Drex
+          : "${DATABASE_URL:?secret is not set}" "${PUBLIC_BASE_URL:?secret is not set}" "${NACE_API_KEY:?secret is not set}"
+          python pipeline/run.py --limit 30
+        env:
+          GH_TOKEN: ${{ secrets.GH_SEARCH_TOKEN }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          NACE_API_KEY: ${{ secrets.NACE_API_KEY }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DATABASE_AUTH_TOKEN: ${{ secrets.DATABASE_AUTH_TOKEN }}
+          PUBLIC_BASE_URL: ${{ secrets.PUBLIC_BASE_URL }}

@@ -28,32 +28,38 @@ def build_leads(conn, dirty, staff, now):
     and how many were set aside as the source project's own staff."""
     pushed = dict(conn.execute("SELECT full_name, pushed_at FROM repos").fetchall())
     people = {}
-    for signal in conn.execute("SELECT * FROM signals WHERE login IS NOT NULL ORDER BY id"):
+    for signal in conn.execute("SELECT * FROM signals WHERE login IS NOT NULL ORDER BY id").fetchall():
         people.setdefault(signal["login"], []).append(dict(signal))
+    # read everything up front: against Turso every query is a network round trip
+    leads = {r["login"]: r for r in conn.execute("SELECT id, login, status, repo FROM leads").fetchall()}
+    repos = {r["full_name"]: r for r in conn.execute("SELECT * FROM repos").fetchall()}
+    followers = dict(conn.execute("SELECT login, followers FROM people").fetchall())
     todo, set_aside = [], 0
     for login, signals in people.items():
-        lead = conn.execute("SELECT id, status FROM leads WHERE login=?", (login,)).fetchone()
+        lead = leads.get(login)
         if lead and lead["status"] == "skipped" and login in dirty:
             conn.execute("UPDATE leads SET status='new' WHERE id=?", (lead["id"],))  # something changed, look again
         elif lead and lead["status"] != "new":
             continue  # ponytail: a drafted or contacted person is never re-opened, revisit after the 90 days
         group = rules.group(signals, pushed, now)
-        repo = conn.execute("SELECT * FROM repos WHERE full_name=?", (group["best"]["repo"],)).fetchone()
-        person = conn.execute("SELECT followers FROM people WHERE login=?", (login,)).fetchone()
-        reach = rules.reach(repo["stars"], person["followers"] if person else 0, repo["is_org"])
+        repo = repos[group["best"]["repo"]]
+        reach = rules.reach(repo["stars"], followers.get(login), repo["is_org"])
         breakdown = {"signal_sum": group["signal_sum"], "drex_fit": None,
                      "freshness": round(group["freshness"], 3), "reach": round(reach, 3)}
-        conn.execute(
-            "INSERT INTO leads (token,login,repo,score_breakdown,created_at,updated_at) VALUES (?,?,?,?,?,?)"
-            " ON CONFLICT(login) DO UPDATE SET repo=excluded.repo, score_breakdown=excluded.score_breakdown",
-            (secrets.token_urlsafe(8), login, repo["full_name"], json.dumps(breakdown), rules.iso(now), rules.iso(now)))
+        if not lead or lead["repo"] != repo["full_name"] or login in dirty or login in staff:
+            conn.execute(
+                "INSERT INTO leads (token,login,repo,score_breakdown,created_at,updated_at) VALUES (?,?,?,?,?,?)"
+                " ON CONFLICT(login) DO UPDATE SET repo=excluded.repo, score_breakdown=excluded.score_breakdown",
+                (secrets.token_urlsafe(8), login, repo["full_name"], json.dumps(breakdown), rules.iso(now),
+                 rules.iso(now)))
         if login in staff:  # kept as a partnership target, never cold-emailed
             conn.execute("UPDATE leads SET status='skipped', drex_raw=? WHERE login=?",
                          (json.dumps({"skip_reason": "vendor_staff"}), login))
+            conn.commit()
             set_aside += 1
             continue
+        conn.commit()  # per person: Turso drops a transaction that lasts for the whole loop
         todo.append((group["signal_sum"] * group["freshness"] * reach, login, signals, group, dict(repo)))
-    conn.commit()
     todo.sort(key=lambda t: t[0], reverse=True)
     return [t[1:] for t in todo], set_aside
 
@@ -334,9 +340,11 @@ def main(argv=None):
     conn = db.connect()
     llm.meter.update(cost=0.0, ms=0)
     scorer = "none" if args.no_llm else "drex" if os.environ.get("NACE_API_KEY") else "haiku-fallback"
-    stats = {"repos": 0, "signals": 0, "leads": 0, "skipped": 0, "drafted": 0, "errors": 0, "scorer": scorer}
+    stats = {"repos": 0, "signals": 0, "leads": 0, "skipped": 0, "drafted": 0, "errors": 0, "scorer": scorer,
+             "trigger": os.environ.get("GITHUB_EVENT_NAME", "local")}
     before = {table: db.count(conn, table) for table in ("repos", "signals", "leads")}
-    run_id = conn.execute("INSERT INTO pipeline_runs (started_at) VALUES (?)", (rules.iso(rules.now_utc()),)).lastrowid
+    run_id = conn.execute("INSERT INTO pipeline_runs (started_at, stats) VALUES (?,?)",  # stats: keeps the trigger
+                          (rules.iso(rules.now_utc()), json.dumps(stats))).lastrowid
     conn.commit()
     error = None
     try:

@@ -59,10 +59,10 @@ export const gmailUrl = (to: string, subject: string, body: string) =>
 
 export const safeUrl = (u: unknown) => (typeof u === 'string' && /^https?:\/\//i.test(u) ? u : undefined)
 
-/** Pipeline cron is `0 *\/6 * * *` (UTC). */
+/** Pipeline cron is `0 *\/3 * * *` (UTC). */
 export function nextRunAt(now = new Date()) {
-  const six = 6 * 3600_000
-  return new Date((Math.floor(now.getTime() / six) + 1) * six).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
+  const step = 3 * 3600_000
+  return new Date((Math.floor(now.getTime() / step) + 1) * step).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
 }
 
 export const REJECT_REASONS = ['wrong_product', 'not_relevant', 'bad_tone', 'factual_error', 'other'] as const

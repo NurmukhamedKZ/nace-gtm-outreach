@@ -1,17 +1,95 @@
 import os
+import re
 import sqlite3
 from datetime import timedelta
 
 import rules
 
 
+class Row(tuple):
+    """sqlite3.Row for libsql: row[0], row["name"], dict(row)."""
+
+    def __new__(cls, names, values):
+        row = super().__new__(cls, values)
+        row.names = names
+        return row
+
+    def __getitem__(self, key):
+        return super().__getitem__(self.names.index(key) if isinstance(key, str) else key)
+
+    def keys(self):
+        return list(self.names)
+
+
+class Result:
+    def __init__(self, cursor):
+        self.cursor, self.lastrowid = cursor, cursor.lastrowid
+        self.names = [column[0] for column in cursor.description or ()]
+
+    def fetchone(self):
+        values = self.cursor.fetchone()
+        return None if values is None else Row(self.names, values)
+
+    def fetchall(self):
+        return [Row(self.names, values) for values in self.cursor.fetchall()]
+
+    def __iter__(self):
+        return iter(self.fetchall())
+
+
+class Turso:
+    """The part of the sqlite3 API the pipeline uses, on top of a libsql connection
+    (which has no row_factory, no named parameters and no cursor iteration).
+    Turso drops a transaction that stays open for a few seconds, so commit right after writing."""
+
+    def __init__(self, open_connection):
+        self.open = open_connection
+        self.conn = open_connection()
+
+    def _call(self, method, *args):
+        try:
+            return getattr(self.conn, method)(*args)
+        except Exception:
+            self.rollback()
+            raise
+
+    def rollback(self):
+        try:
+            self.conn.rollback()
+        except Exception:  # an expired stream fails every later call, only a new connection helps
+            self.conn = self.open()
+
+    def commit(self):
+        self._call("commit")
+
+    def executescript(self, script):
+        self._call("executescript", script)
+
+    def execute(self, sql, params=()):
+        if isinstance(params, dict):  # ":name" -> "?"; our SQL has no colons inside literals when it takes a dict
+            params = [params[name] for name in re.findall(r":(\w+)", sql)]
+            sql = re.sub(r":\w+", "?", sql)
+        return Result(self._call("execute", sql, tuple(params)))
+
+
 def connect(url=None):
     url = url or os.environ.get("DATABASE_URL") or "file:local.db"
+    if url.startswith("libsql://"):
+        import libsql  # only Turso needs it
+
+        token = os.environ.get("DATABASE_AUTH_TOKEN", "")
+        # ponytail: libsql has no request timeout, a hung call lasts until the job's 45 min limit; HTTP API if it bites
+        return setup(Turso(lambda: libsql.connect(url, auth_token=token)))
     if not url.startswith("file:"):
-        raise ValueError("only file: DATABASE_URL is supported for now (Turso comes with T3)")
+        raise ValueError("DATABASE_URL must start with file: or libsql://")
     conn = sqlite3.connect(url.removeprefix("file:"), timeout=30)
     conn.row_factory = sqlite3.Row
+    return setup(conn)
+
+
+def setup(conn):
     conn.executescript((rules.ROOT / "db/schema.sql").read_text())
+    conn.commit()
     return conn
 
 

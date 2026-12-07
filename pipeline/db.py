@@ -39,17 +39,37 @@ class Result:
 
 class Turso:
     """The part of the sqlite3 API the pipeline uses, on top of a libsql connection
-    (which has no row_factory, no named parameters and no cursor iteration)."""
+    (which has no row_factory, no named parameters and no cursor iteration).
+    Turso drops a transaction that stays open for a few seconds, so commit right after writing."""
 
-    def __init__(self, conn):
-        self.conn = conn
-        self.commit, self.rollback, self.executescript = conn.commit, conn.rollback, conn.executescript
+    def __init__(self, open_connection):
+        self.open = open_connection
+        self.conn = open_connection()
+
+    def _call(self, method, *args):
+        try:
+            return getattr(self.conn, method)(*args)
+        except Exception:
+            self.rollback()
+            raise
+
+    def rollback(self):
+        try:
+            self.conn.rollback()
+        except Exception:  # an expired stream fails every later call, only a new connection helps
+            self.conn = self.open()
+
+    def commit(self):
+        self._call("commit")
+
+    def executescript(self, script):
+        self._call("executescript", script)
 
     def execute(self, sql, params=()):
         if isinstance(params, dict):  # ":name" -> "?"; our SQL has no colons inside literals when it takes a dict
             params = [params[name] for name in re.findall(r":(\w+)", sql)]
             sql = re.sub(r":\w+", "?", sql)
-        return Result(self.conn.execute(sql, tuple(params)))
+        return Result(self._call("execute", sql, tuple(params)))
 
 
 def connect(url=None):
@@ -57,7 +77,9 @@ def connect(url=None):
     if url.startswith("libsql://"):
         import libsql  # only Turso needs it
 
-        return setup(Turso(libsql.connect(url, auth_token=os.environ.get("DATABASE_AUTH_TOKEN", ""))))
+        token = os.environ.get("DATABASE_AUTH_TOKEN", "")
+        # ponytail: libsql has no request timeout, a hung call lasts until the job's 45 min limit; HTTP API if it bites
+        return setup(Turso(lambda: libsql.connect(url, auth_token=token)))
     if not url.startswith("file:"):
         raise ValueError("DATABASE_URL must start with file: or libsql://")
     conn = sqlite3.connect(url.removeprefix("file:"), timeout=30)

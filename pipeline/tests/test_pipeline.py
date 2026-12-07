@@ -33,7 +33,7 @@ def conn(tmp_path, request):
     """Every database test runs on both drivers: Turso goes through the libsql adapter."""
     if request.param == "sqlite3":
         return db.connect(f"file:{tmp_path}/t.db")
-    return db.setup(db.Turso(libsql.connect(f"{tmp_path}/t.db")))
+    return db.setup(db.Turso(lambda: libsql.connect(f"{tmp_path}/t.db")))
 
 
 # --- filter ---
@@ -339,7 +339,7 @@ def rows(tmp_path, sql):
 def env(tmp_path, monkeypatch, request):
     monkeypatch.setenv("DATABASE_URL", f"file:{tmp_path}/t.db")
     if request.param == "libsql":
-        monkeypatch.setattr(db, "connect", lambda url=None: db.setup(db.Turso(libsql.connect(f"{tmp_path}/t.db"))))
+        monkeypatch.setattr(db, "connect", lambda url=None: db.setup(db.Turso(lambda: libsql.connect(f"{tmp_path}/t.db"))))
     monkeypatch.delenv("PUBLIC_BASE_URL", raising=False)
     return tmp_path
 
@@ -602,7 +602,7 @@ def test_model_api_errors(monkeypatch, status, error):
 
 
 def test_libsql_rows_behave_like_sqlite_rows(tmp_path):
-    conn = db.setup(db.Turso(libsql.connect(f"{tmp_path}/t.db")))
+    conn = db.setup(db.Turso(lambda: libsql.connect(f"{tmp_path}/t.db")))
     conn.execute("INSERT INTO suppression VALUES (:value,:kind,:reason)",
                  {"reason": "r:x", "kind": "login", "value": "a", "unused": 1})
     row = conn.execute("SELECT * FROM suppression WHERE value=:value", {"value": "a"}).fetchone()
@@ -612,3 +612,73 @@ def test_libsql_rows_behave_like_sqlite_rows(tmp_path):
     assert conn.execute("SELECT 1 FROM suppression WHERE value='nobody'").fetchone() is None
     conn.rollback()
     assert db.count(conn, "suppression") == 0
+
+
+def test_build_leads_never_holds_a_transaction_over_two_people(env):
+    """Turso kills a transaction after a few seconds: one person's writes per commit."""
+    conn = db.connect(f"file:{env}/t.db")
+    now = datetime.now(timezone.utc)
+    db.save_repo(conn, repo(pushed_at=rules.iso(now)))
+    for n in range(3):
+        db.upsert_signal(conn, sig(repo="acme/app", ref=f"f{n}", login=f"u{n}", url="u", snippet="s",
+                                   updated_at=rules.iso(now)))
+
+    class Spy:
+        open_writes = most = writes = 0
+
+        def execute(self, sql, params=()):
+            if not sql.startswith("SELECT"):
+                self.writes += 1
+                self.open_writes += 1
+                self.most = max(self.most, self.open_writes)
+            return conn.execute(sql, params)
+
+        def commit(self):
+            self.open_writes = 0
+            conn.commit()
+
+    spy = Spy()
+    todo, set_aside = run.build_leads(spy, {"u0", "u1", "u2"}, {"u1"}, now)
+    assert (len(todo), set_aside, spy.most) == (2, 1, 2)  # staff: insert and status in one commit
+
+    # nothing changed: the waiting leads are not rewritten (each write is a network round trip)
+    spy.writes = 0
+    todo, _ = run.build_leads(spy, set(), set(), now)
+    assert (len(todo), spy.writes) == (2, 0)
+
+
+def test_turso_reconnects_after_a_dead_stream():
+    class Dead:
+        def fail(self, *args):
+            raise ValueError("stream not found")
+
+        execute = commit = rollback = executescript = fail
+
+    class Alive:
+        def execute(self, sql, params):
+            class Cursor:
+                lastrowid, description = 0, (("one",),)
+
+                def fetchone(self):
+                    return (1,)
+
+            return Cursor()
+
+        def commit(self):
+            pass
+
+    opened = iter([Dead(), Alive()])
+    conn = db.Turso(lambda: next(opened))
+    with pytest.raises(ValueError):
+        conn.execute("SELECT 1")
+    assert conn.execute("SELECT 1").fetchone()["one"] == 1
+
+
+def test_a_killed_run_keeps_its_trigger(env, monkeypatch):
+    Fakes(monkeypatch)
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "schedule")
+    seen = []
+    monkeypatch.setattr(run, "pipeline", lambda conn, args, stats: seen.extend(
+        r[0] for r in conn.execute("SELECT stats FROM pipeline_runs").fetchall()))
+    run.main(["--only", "seed"])
+    assert json.loads(seen[0])["trigger"] == "schedule"  # written before the work, a timeout cannot lose it

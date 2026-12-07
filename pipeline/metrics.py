@@ -42,6 +42,7 @@ def collect(conn):
 
     runs = {"total": db.count(conn, "pipeline_runs"),
             "failed": one("SELECT count(*) FROM pipeline_runs WHERE error IS NOT NULL"),
+            "unfinished": one("SELECT count(*) FROM pipeline_runs WHERE finished_at IS NULL"),  # killed or running
             "cost": one("SELECT sum(cost_usd) FROM pipeline_runs")}
     for r in rows("SELECT stats FROM pipeline_runs"):
         trigger = json.loads(r["stats"] or "{}").get("trigger", "local")
@@ -49,7 +50,8 @@ def collect(conn):
 
     return {
         "funnel": funnel,
-        "sent_dry_run": events("sent", "AND coalesce(json_extract(meta,'$.dry_run'),0)<>0"),
+        # like the dashboard: a lead marked in dry-run and later sent for real is a real send
+        "sent_dry_run": events("sent") - events("sent", "AND coalesce(json_extract(meta,'$.dry_run'),0)=0"),
         "confusion": confusion,
         "edited": one("SELECT count(DISTINCT lead_id) FROM drafts WHERE edited=1"),
         "reasons": [(r["reason"], r["n"]) for r in rows(
@@ -125,8 +127,8 @@ def markdown(m):
             tuple(r[k] for k in ("kind", "signals", "s", "m", "w", "people", "drafted", "approved"))
             for r in m["kinds"]]) + "\n\nA person with several kinds of signals counts in each of their rows."),
         ("Pipeline runs", table(["metric", "value"], [
-            ("Runs", runs["total"]), ("Failed", runs["failed"]),
-            *((f"Triggered by {k}", v) for k, v in runs.items() if k not in ("total", "failed", "cost")),
+            ("Runs", runs["total"]), ("Failed", runs["failed"]), ("Unfinished (killed or running)", runs["unfinished"]),
+            *((f"Triggered by {k}", v) for k, v in runs.items() if k not in ("total", "failed", "unfinished", "cost")),
             ("Model cost across runs", f"${runs['cost']:.4f}"),
         ])),
     ]
@@ -137,7 +139,14 @@ def blind(path):
     """{variant: (mean score, number of scores)}. Every column except id and text is one rater."""
     def read(file_path):
         with open(file_path, encoding="utf-8-sig", newline="") as file:
-            return list(csv.DictReader(file))
+            header = file.readline()
+            file.seek(0)
+            # spreadsheets in some locales save with ";"
+            reader = csv.DictReader(file, delimiter=";" if header.count(";") > header.count(",") else ",")
+            columns = reader.fieldnames or []
+            if "id" not in columns or len(set(columns)) != len(columns):
+                raise SystemExit(f"{file_path}: needs an 'id' column and a different name per rater, got {columns}")
+            return list(reader)
 
     variant = {r["id"]: r["variant"] for r in read(Path(path).with_name("blind_key.csv"))}
     scores = {}

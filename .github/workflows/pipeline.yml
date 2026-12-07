@@ -28,8 +28,8 @@ jobs:
           cache-dependency-path: pipeline/requirements.txt
       - run: pip install -r pipeline/requirements.txt
       - run: |
-          # without these the run would "succeed" into a throwaway file or write broken links
-          : "${DATABASE_URL:?secret is not set}" "${PUBLIC_BASE_URL:?secret is not set}"
+          # without these the run would "succeed" into a throwaway file, with broken links or without Drex
+          : "${DATABASE_URL:?secret is not set}" "${PUBLIC_BASE_URL:?secret is not set}" "${NACE_API_KEY:?secret is not set}"
           python pipeline/run.py --limit 30
         env:
           GH_TOKEN: ${{ secrets.GH_SEARCH_TOKEN }}

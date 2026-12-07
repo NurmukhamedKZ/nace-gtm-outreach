@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { authorized, isPublic } from './auth.ts'
-import { confusion, gmailUrl, nextRunAt, parseClaims, parseDrex, parseFacts, parseList, pct, safeUrl, segments } from './logic.ts'
+import { ago, confusion, gmailUrl, parseClaims, parseDrex, parseFacts, parseList, pct, safeUrl, segments, whySkipped } from './logic.ts'
 
 test('segments: highlights claims, handles overlap and missing quotes', () => {
   const claims = [
@@ -62,10 +62,20 @@ test('safeUrl allows only http(s)', () => {
   assert.equal(safeUrl(null), undefined)
 })
 
-test('nextRunAt: cron 0 */3 UTC', () => {
-  assert.equal(nextRunAt(new Date('2026-12-07T05:59:00Z')), '2026-12-07 06:00 UTC')
-  assert.equal(nextRunAt(new Date('2026-12-07T06:00:00Z')), '2026-12-07 09:00 UTC')
-  assert.equal(nextRunAt(new Date('2026-12-07T21:00:00Z')), '2026-12-08 00:00 UTC')
+test('ago: minutes, then hours', () => {
+  const now = new Date('2026-12-07T12:00:00Z')
+  assert.equal(ago('2026-12-07T11:59:40Z', now), 'just now')
+  assert.equal(ago('2026-12-07T11:15:00Z', now), '45 min ago')
+  assert.equal(ago('2026-12-07T09:55:00Z', now), '2 h 5 min ago')
+  assert.equal(ago('2026-12-07T12:00:30Z', now), 'just now') // the pipeline's clock is a bit ahead
+})
+
+test('whySkipped: the pipeline reason first, else what the score says', () => {
+  assert.equal(whySkipped('{"skip_reason":"no_email"}', 'router', 0.9), 'no_email')
+  assert.equal(whySkipped('{"answers":{}}', 'none', 0.9), 'product: none')
+  assert.equal(whySkipped('{}', 'router', 0.2712), 'low fit (drex_fit 0.27 < 0.35)')
+  assert.equal(whySkipped(null, null, null), undefined)
+  assert.equal(whySkipped('not json', 'router', 0.5), undefined)
 })
 
 test('basic auth', () => {

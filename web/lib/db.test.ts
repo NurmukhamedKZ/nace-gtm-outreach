@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 process.env.DATABASE_URL = 'file:' + join(mkdtempSync(join(tmpdir(), 't2-')), 'test.db')
-const { db, all, transition, isSuppressed, suppress, SENDABLE, send, updateDraft, logClick } = await import('./db.ts')
+const { db, all, transition, isSuppressed, suppress, SENDABLE, send, updateDraft, logClick, lastRun } = await import('./db.ts')
 
 before(async () => {
   for (const f of ['schema.sql', 'seed.sql']) await db.executeMultiple(readFileSync(new URL('../../db/' + f, import.meta.url), 'utf8'))
@@ -92,4 +92,14 @@ test('logClick: records known tokens only, truncates the user agent', async () =
   await logClick('unknown', 'x')
   assert.equal((await events(14, 'click'))[0].meta?.length, JSON.stringify({ ua: 'u'.repeat(200) }).length)
   assert.equal((await all<{ n: number }>("SELECT count(*) n FROM events WHERE type='click'"))[0].n, 1)
+})
+
+test('lastRun: latest finished run, running ones ignored, empty history gives a row of nulls', async () => {
+  await db.execute('DELETE FROM pipeline_runs')
+  assert.deepEqual(await lastRun(), { runs: 0, finished_at: null, drafted: null })
+  await db.executeMultiple(`INSERT INTO pipeline_runs (started_at, finished_at, stats) VALUES
+    ('2026-12-07T00:00:00Z', '2026-12-07T00:10:00Z', '{"drafted": 7}'),
+    ('2026-12-07T03:00:00Z', '2026-12-07T03:10:00Z', '{"drafted": 4}'),
+    ('2026-12-07T06:00:00Z', NULL, '{"drafted": 0}');`)
+  assert.deepEqual(await lastRun(), { runs: 3, finished_at: '2026-12-07T03:10:00Z', drafted: 4 })
 })

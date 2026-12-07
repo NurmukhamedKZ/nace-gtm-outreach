@@ -1,12 +1,12 @@
 import Link from 'next/link'
 import { all } from '@/lib/db'
-import { CHANNELS, PRODUCTS, STATUSES } from '@/lib/logic'
+import { CHANNELS, PRODUCTS, STATUSES, whySkipped } from '@/lib/logic'
 import { markReplied, suppressLead } from '../actions'
 import { Header } from '../header'
 
 type Row = {
   id: number; login: string; company: string | null; repo: string; product: string | null; channel: string | null
-  score: number | null; drex_fit: number | null; status: string; contacted_at: string | null; human_label: number | null; cost_usd: number; suppressed: number
+  score: number | null; drex_fit: number | null; status: string; contacted_at: string | null; human_label: number | null; cost_usd: number; suppressed: number; drex_raw: string | null
 }
 
 export default async function Leads({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
@@ -54,6 +54,7 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
         <Link href="/leads">reset</Link>
         <span className="ml-auto text-zinc-500">{rows.length} leads</span>
       </form>
+      <div className="overflow-x-auto">
       <table>
         <thead>
           <tr>
@@ -74,10 +75,14 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
               <td>{l.channel ?? '—'}</td>
               <td className="font-mono">{l.score?.toFixed(2) ?? '—'}</td>
               <td className="font-mono">{l.drex_fit?.toFixed(2) ?? '—'}</td>
-              <td>{l.status}{!!l.suppressed && <span className="ml-1 text-red-700">· suppressed</span>}</td>
+              <td>
+                {l.status}{!!l.suppressed && <span className="ml-1 text-red-700">· suppressed</span>}
+                {l.status === 'skipped' && <span className="block text-xs text-zinc-500">{whySkipped(l.drex_raw, l.product, l.drex_fit)}</span>}
+              </td>
               <td>{l.human_label === null ? '—' : l.human_label ? 'fit' : 'no fit'}</td>
               <td className="font-mono">${l.cost_usd.toFixed(4)}</td>
-              <td className="flex gap-2 whitespace-nowrap">
+              <td className="whitespace-nowrap">
+                <div className="flex gap-2">
                 <Link className="ext" href={`/?lead=${l.id}`}>Open</Link>
                 {l.status === 'sent' && l.contacted_at && (
                   <form action={markReplied}><button className="ext" name="id" value={l.id}>Mark replied</button></form>
@@ -88,11 +93,13 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
                     <form action={suppressLead}><button className="btn" name="id" value={l.id}>Never contact {l.login}</button></form>
                   </details>
                 )}
+                </div>
               </td>
             </tr>
           ))}
         </tbody>
       </table>
+      </div>
       {rows.length === 0 && <p className="p-4 text-zinc-500">No leads match.</p>}
     </div>
     </main>

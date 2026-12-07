@@ -1,0 +1,170 @@
+import { all } from '@/lib/db'
+import { confusion, parseJson, pct } from '@/lib/logic'
+import { Header } from '../header'
+
+const MANUAL_MIN = 15 // minutes an SDR spends researching and writing to one lead
+
+const distinct = (type: string, extra = '') => `(SELECT count(DISTINCT lead_id) FROM events WHERE type='${type}' ${extra})`
+const HAS_DRAFT = 'EXISTS (SELECT 1 FROM drafts d WHERE d.lead_id=l.id)'
+const HAS = (type: string) => `EXISTS (SELECT 1 FROM events e WHERE e.lead_id=l.id AND e.type='${type}')`
+
+function Bar({ value, max }: { value: number; max: number }) {
+  return <span className="block h-3 w-full bg-zinc-100"><span className="block h-3 bg-zinc-600" style={{ width: `${max ? Math.min(100, (value / max) * 100) : 0}%` }} /></span>
+}
+
+function Stat({ title, value, note }: { title: string; value: string; note: string }) {
+  return (
+    <div className="rounded border border-zinc-200 p-3">
+      <h2>{title}</h2>
+      <p className="text-2xl font-semibold">{value}</p>
+      <p className="text-xs text-zinc-500">{note}</p>
+    </div>
+  )
+}
+
+export default async function Insights() {
+  const [[f], labels, reasons, [cost], products, signals, runs] = await Promise.all([
+    all<Record<string, number>>(`SELECT
+      (SELECT count(*) FROM signals) signals,
+      (SELECT count(*) FROM leads) leads,
+      (SELECT count(*) FROM leads WHERE status<>'skipped') kept,
+      (SELECT count(DISTINCT lead_id) FROM drafts) drafted,
+      ${distinct('approved')} approved,
+      ${distinct('sent')} sent,
+      ${distinct('sent', "AND coalesce(json_extract(meta,'$.dry_run'),0)=0")} sent_real,
+      ${distinct('click')} click,
+      ${distinct('reply')} reply,
+      (SELECT count(DISTINCT lead_id) FROM drafts WHERE edited=1) edited`),
+    all<Parameters<typeof confusion>[0][number]>('SELECT status, human_label, product, drex_fit FROM leads WHERE human_label IS NOT NULL'),
+    all<{ reject_reason: string; n: number }>("SELECT coalesce(reject_reason,'other') reject_reason, count(*) n FROM leads WHERE status='rejected' GROUP BY 1 ORDER BY n DESC"),
+    all<{ cost: number | null; latency: number | null; n: number }>('SELECT sum(cost_usd) cost, sum(latency_ms) latency, count(*) n FROM leads'),
+    all<{ product: string; leads: number; skipped: number; drafted: number; approved: number; sent: number; reply: number; score: number | null; cost: number }>(
+      `SELECT coalesce(l.product,'—') product, count(*) leads, sum(l.status='skipped') skipped,
+         sum(${HAS_DRAFT}) drafted, sum(${HAS('approved')}) approved, sum(${HAS('sent')}) sent, sum(${HAS('reply')}) reply,
+         avg(l.score) score, sum(l.cost_usd) cost
+       FROM leads l GROUP BY 1 ORDER BY leads DESC`),
+    all<{ product: string; S: number; M: number; W: number }>(
+      "SELECT product, sum(strength='S') S, sum(strength='M') M, sum(strength='W') W FROM signals GROUP BY product ORDER BY count(*) DESC"),
+    all<{ id: number; started_at: string; finished_at: string | null; stats: string | null; cost_usd: number; error: string | null }>(
+      'SELECT * FROM pipeline_runs ORDER BY started_at DESC LIMIT 30'),
+  ])
+
+  const funnel: [string, number, string?][] = [
+    ['signals', f.signals], ['leads', f.leads], ['not skipped', f.kept], ['drafted', f.drafted], ['approved', f.approved],
+    ['sent', f.sent, f.sent - f.sent_real ? `${f.sent - f.sent_real} of them dry-run` : undefined],
+    ['click', f.click], ['reply', f.reply],
+  ]
+  const c = confusion(labels)
+  const avgSec = cost.n ? (cost.latency ?? 0) / cost.n / 1000 : 0
+
+  return (
+    <>
+    <Header />
+    <main className="min-h-0 flex-1 overflow-auto">
+    <div className="max-w-5xl space-y-6 p-4">
+      <section>
+        <h2>Funnel (share of previous step)</h2>
+        <table>
+          <tbody>
+            {funnel.map(([name, n, note], i) => (
+              <tr key={name}>
+                <td className="w-28">{name}</td>
+                <td className="w-16 text-right font-mono">{n}</td>
+                <td className="w-16 text-right font-mono text-zinc-500">{i ? pct(n, funnel[i - 1][1]) : ''}</td>
+                <td><Bar value={n} max={Math.max(...funnel.map((s) => s[1]))} /></td>
+                <td className="w-40 text-xs text-zinc-500">{note}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
+
+      <section className="grid grid-cols-4 gap-3">
+        <Stat title="Precision" value={pct(c.tp, c.tp + c.fp)} note={`TP / (TP + FP) = ${c.tp} / ${c.tp + c.fp}`} />
+        <Stat title="Agreement" value={pct(c.tp + c.tn, c.n)} note={`(TP + TN) / N = ${c.tp + c.tn} / ${c.n} labeled`} />
+        <Stat title="Approval rate" value={pct(f.approved, f.drafted)} note={`approved / drafted = ${f.approved} / ${f.drafted}`} />
+        <Stat title="Edited" value={pct(f.edited, f.drafted)} note={`edited / drafted = ${f.edited} / ${f.drafted}`} />
+      </section>
+
+      <section className="grid grid-cols-2 gap-6">
+        <div>
+          <h2>Labels vs Drex decision ({c.n} labeled)</h2>
+          <table>
+            <thead><tr><th /><th>human: fit</th><th>human: no fit</th></tr></thead>
+            <tbody>
+              <tr><td>Drex: fit</td><td className="font-mono">TP {c.tp}</td><td className="font-mono">FP {c.fp}</td></tr>
+              <tr><td>Drex: no fit</td><td className="font-mono">FN {c.fn}</td><td className="font-mono">TN {c.tn}</td></tr>
+            </tbody>
+          </table>
+          <p className="mt-1 text-xs text-zinc-500">
+            Fit = product is not “none” and drex_fit ≥ 0.35, including {c.unreachable} skipped for reachability.
+          </p>
+        </div>
+        <div>
+          <h2>Reject reasons</h2>
+          {reasons.length === 0 && <p className="text-zinc-500">No rejections yet.</p>}
+          {reasons.map((r) => (
+            <div key={r.reject_reason} className="flex items-center gap-2">
+              <span className="w-28">{r.reject_reason}</span>
+              <span className="flex-1"><Bar value={r.n} max={reasons[0].n} /></span>
+              <span className="w-8 text-right font-mono">{r.n}</span>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section className="grid grid-cols-4 gap-3">
+        <Stat title="Cost per lead" value={cost.n ? `$${((cost.cost ?? 0) / cost.n).toFixed(4)}` : '—'} note={`total $${(cost.cost ?? 0).toFixed(4)} for ${cost.n} leads`} />
+        <Stat title="Time per lead" value={cost.n ? `${avgSec.toFixed(1)} s` : '—'} note={`total ${((cost.latency ?? 0) / 60000).toFixed(1)} min of pipeline`} />
+        <Stat title="Manual equivalent" value={`${((cost.n * MANUAL_MIN) / 60).toFixed(1)} h`} note={`${cost.n} leads × ~${MANUAL_MIN} min by hand`} />
+        <Stat title="Speed-up" value={avgSec ? `×${Math.round((MANUAL_MIN * 60) / avgSec)}` : '—'} note={`~${MANUAL_MIN} min by hand vs ${avgSec.toFixed(1)} s`} />
+      </section>
+
+      <section>
+        <h2>By product</h2>
+        <table>
+          <thead><tr><th>product</th><th>leads</th><th>skipped</th><th>drafted</th><th>approved</th><th>sent</th><th>replies</th><th>avg score</th><th>cost</th></tr></thead>
+          <tbody>
+            {products.map((p) => (
+              <tr key={p.product} className="font-mono">
+                <td>{p.product}</td><td>{p.leads}</td><td>{p.skipped}</td><td>{p.drafted}</td><td>{p.approved}</td><td>{p.sent}</td><td>{p.reply}</td>
+                <td>{p.score?.toFixed(2) ?? '—'}</td><td>${p.cost.toFixed(4)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
+
+      <section>
+        <h2>Signals by product and strength</h2>
+        <table>
+          <thead><tr><th>product</th><th>S</th><th>M</th><th>W</th></tr></thead>
+          <tbody>
+            {signals.map((s) => <tr key={s.product} className="font-mono"><td>{s.product}</td><td>{s.S}</td><td>{s.M}</td><td>{s.W}</td></tr>)}
+          </tbody>
+        </table>
+      </section>
+
+      <section>
+        <h2>Pipeline runs</h2>
+        {runs.length === 0 && <p className="text-zinc-500">No runs yet.</p>}
+        <table>
+          <thead><tr><th>started (UTC)</th><th>duration</th><th>stats</th><th>cost</th><th>error</th></tr></thead>
+          <tbody>
+            {runs.map((r) => (
+              <tr key={r.id}>
+                <td className="font-mono text-xs">{r.started_at.slice(0, 16).replace('T', ' ')}</td>
+                <td>{r.finished_at ? `${Math.round((Date.parse(r.finished_at) - Date.parse(r.started_at)) / 1000)} s` : 'unfinished'}</td>
+                <td className="text-xs">{Object.entries(parseJson<object>(r.stats, {})).map(([k, v]) => `${k} ${v}`).join(' · ')}</td>
+                <td className="font-mono">${r.cost_usd.toFixed(4)}</td>
+                <td className="text-xs text-red-700">{r.error}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
+    </div>
+    </main>
+    </>
+  )
+}

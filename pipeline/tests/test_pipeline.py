@@ -682,3 +682,68 @@ def test_a_killed_run_keeps_its_trigger(env, monkeypatch):
         r[0] for r in conn.execute("SELECT stats FROM pipeline_runs").fetchall()))
     run.main(["--only", "seed"])
     assert json.loads(seen[0])["trigger"] == "schedule"  # written before the work, a timeout cannot lose it
+
+
+# --- Actions logs are public: they must never name a person ---
+
+def named_error():
+    """The messages of real errors carry URLs, and URLs carry logins."""
+    request = httpx.Request("GET", "https://api.github.com/users/alice")
+    return httpx.HTTPStatusError("500 for alice@acme.io at /users/alice", request=request,
+                                 response=httpx.Response(500, request=request))
+
+
+def raise_named(*args, **kwargs):
+    raise named_error()
+
+
+@pytest.mark.parametrize("broken", [None, "lead", "item", "source", "gone_source_file"])
+def test_logs_never_name_a_person(env, monkeypatch, caplog, broken):
+    fakes = Fakes(monkeypatch)
+    caplog.set_level("DEBUG")
+    if broken == "lead":
+        monkeypatch.setattr(drex, "ask", raise_named)
+    if broken == "item":
+        monkeypatch.setattr(run.Discover, "seed_item", raise_named)
+    if broken == "source":
+        monkeypatch.setattr(run.Discover, "seed_item", lambda *a: None)
+        monkeypatch.setattr(github, "get", raise_named)
+        monkeypatch.setattr(run.Discover, "repo", raise_named)
+    if broken == "gone_source_file":
+        monkeypatch.setattr(run, "signal_sources", lambda *a: (_ for _ in ()).throw(http_error(404)))
+    try:
+        run.main(["--only", "seed"])
+    except RuntimeError:
+        assert broken == "source"
+    assert caplog.records
+    for secret in ("alice", "acme.io"):
+        assert secret not in caplog.text.lower()
+    if broken == "lead":
+        assert "lead 1 failed: HTTPStatusError 500" in caplog.text
+    if broken is None:
+        assert "lead 1: drafted" in caplog.text
+
+
+def test_a_crash_prints_no_traceback_or_message(env, monkeypatch):
+    monkeypatch.setattr(run, "main", raise_named)
+    with pytest.raises(SystemExit) as stop:
+        run.cli([])
+    assert "HTTPStatusError 500" in str(stop.value.code) and "alice" not in str(stop.value.code)
+    monkeypatch.setattr(run, "main", lambda argv: (_ for _ in ()).throw(llm.Fatal("https://x -> 402: user alice")))
+    with pytest.raises(SystemExit) as stop:
+        run.cli([])
+    assert "https://x -> 402" in str(stop.value.code) and "alice" not in str(stop.value.code)
+
+
+def test_rate_limit_warning_hides_the_path(monkeypatch, caplog):
+    answers = iter([httpx.Response(429, headers={"retry-after": "0"}), httpx.Response(200, json={})])
+
+    class Client:
+        def request(self, method, path, **kwargs):
+            response = next(answers)
+            response.request = httpx.Request(method, "https://api.github.com" + path)
+            return response
+
+    monkeypatch.setattr(github, "client", Client)
+    github.request("GET", "/users/alice/orgs")
+    assert "waiting" in caplog.text and "alice" not in caplog.text

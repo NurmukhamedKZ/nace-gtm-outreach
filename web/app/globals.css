@@ -67,5 +67,5 @@
   .pill { @apply inline-flex items-center rounded-full border border-hairline-strong bg-surface-2 px-2 py-0.5 text-xs font-medium text-ink-muted; }
   .card { @apply rounded-lg border border-hairline bg-surface-1 p-4; }
   .popover { @apply rounded-lg border border-hairline-strong bg-surface-3 p-3 text-ink-muted; }
-  .code { @apply rounded-md border border-hairline bg-surface-1 p-2 font-mono text-xs whitespace-pre-wrap text-ink-muted wrap-anywhere; }
+  .code { @apply rounded-md border border-hairline bg-chrome p-2 font-mono text-xs whitespace-pre-wrap text-ink-muted wrap-anywhere; }
 }

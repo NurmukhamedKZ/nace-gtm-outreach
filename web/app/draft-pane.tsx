@@ -81,14 +81,10 @@ export function DraftPane({ lead, draft, claims, mode, suppressed, tab, prev, ne
   const labelClass = (v: number) => `btn ${lead.label === v ? 'border-ink-subtle bg-surface-3 text-ink' : ''}`
 
   return (
-    <section className="min-h-0 space-y-3 overflow-auto p-4" aria-busy={pending}>
+    <div className="space-y-3" aria-busy={pending}>
       <div className="flex flex-wrap items-center gap-2">
         <span className="pill">{lead.status}{lead.rejectReason && lead.status === 'rejected' ? `: ${lead.rejectReason}` : ''}</span>
-        {draft && <span className="text-xs text-ink-subtle">{draft.channel}{draft.edited && ' · edited'}{draft.model && ` · ${draft.model}`}</span>}
-        <span className="ml-auto flex gap-1">
-          <button className={labelClass(1)} aria-pressed={lead.label === 1} disabled={pending} onClick={() => run(() => setLabel(lead.id, 1))}>Fit <kbd>1</kbd></button>
-          <button className={labelClass(0)} aria-pressed={lead.label === 0} disabled={pending} onClick={() => run(() => setLabel(lead.id, 0))}>No fit <kbd>0</kbd></button>
-        </span>
+        {draft && <span className="text-xs text-ink-subtle">{draft.channel}{draft.edited && ' · edited'}{draft.model && ` · ${draft.model.split('/').pop()}`}</span>}
       </div>
       {suppressed && <p className="rounded-md border border-danger/50 bg-danger/10 p-2 text-danger">On the suppression list — do not contact.</p>}
 
@@ -128,9 +124,6 @@ export function DraftPane({ lead, draft, claims, mode, suppressed, tab, prev, ne
               )
             })}
           </div>
-          <p className="mt-3 text-xs text-ink-subtle">
-            <span className={`rounded-sm px-1 ${COLOR.evidence}`}>evidence</span> <span className={`rounded-sm px-1 ${COLOR.fact}`}>fact</span> · {claims.length} claims
-          </p>
           {missing.length > 0 && (
             <p className="mt-1 text-xs text-danger">Not found in the text (edited?): {missing.map((n) => `“${claims[n].quote}” (${claims[n].source})`).join(', ')}</p>
           )}
@@ -160,6 +153,10 @@ export function DraftPane({ lead, draft, claims, mode, suppressed, tab, prev, ne
           {canSend && mode === 'dry-run' && (
             <button className="btn" disabled={pending} onClick={() => run(() => markSent(lead.id, 'dry-run', tab, next))}>Mark sent (dry-run)</button>
           )}
+          <span className="ml-auto flex gap-1">
+            <button className={labelClass(1)} aria-pressed={lead.label === 1} disabled={pending} onClick={() => run(() => setLabel(lead.id, 1))}>Fit <kbd>1</kbd></button>
+            <button className={labelClass(0)} aria-pressed={lead.label === 0} disabled={pending} onClick={() => run(() => setLabel(lead.id, 0))}>No fit <kbd>0</kbd></button>
+          </span>
         </div>
       )}
       {rejecting && !editing && (
@@ -169,6 +166,6 @@ export function DraftPane({ lead, draft, claims, mode, suppressed, tab, prev, ne
           ))}
         </div>
       )}
-    </section>
+    </div>
   )
 }

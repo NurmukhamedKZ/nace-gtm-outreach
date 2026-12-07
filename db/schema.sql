@@ -118,9 +118,9 @@ INSERT OR IGNORE INTO settings VALUES ('mode', 'dry-run');   -- dry-run | live
 INSERT OR IGNORE INTO templates (id, product, channel, name, prompt) VALUES
 (1, '*', 'email', 'Default email',
 'Write a cold email from a developer who has used Nace Drex to another developer.
-Rules: max 120 words, plain text. Open with the specific code from EVIDENCE (one file or line link). Explain in 1-2 sentences how {product} fits that exact code.
+Rules: max 120 words, plain text. Open with the specific code from EVIDENCE. Explain in 1-2 sentences how {product} fits that exact code.
 If they already call an LLM for this, suggest keeping it as a fallback: Drex runs first, falls back when confidence < 0.8.
-Use numbers ONLY from FACTS. Exactly one link: {link}. One call to action: reply, or try it with $5 free credits.
+Use numbers ONLY from FACTS. Exactly two links: one code link from EVIDENCE and the tracking link {link}. One call to action: reply, or try it with $5 free credits.
 No flattery, no "revolutionary", no "I love your work". End with: "P.S. I''m working on a GTM project with Nace."'),
 (2, '*', 'github', 'Default GitHub comment',
 'Write a short technical GitHub comment (max 80 words) for the issue/discussion in EVIDENCE.

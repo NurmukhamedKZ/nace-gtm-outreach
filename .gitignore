@@ -1,0 +1,11 @@
+.env
+*.db
+*.db-*
+.claude/worktrees/
+.playwright-mcp/
+node_modules/
+.next/
+.vercel/
+__pycache__/
+.venv/
+.pytest_cache/

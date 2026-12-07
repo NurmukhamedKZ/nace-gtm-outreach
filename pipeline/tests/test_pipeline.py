@@ -426,9 +426,12 @@ def test_suppressed_email_never_reaches_a_model(env, monkeypatch):
 def test_fatal_error_is_recorded(env, monkeypatch):
     Fakes(monkeypatch)
     monkeypatch.delenv("OPENROUTER_API_KEY")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "schedule")
     with pytest.raises(llm.Fatal):
         run.main(["--only", "seed"])
-    assert "OPENROUTER_API_KEY" in rows(env, "SELECT error FROM pipeline_runs")[0]["error"]
+    [row] = rows(env, "SELECT error, stats FROM pipeline_runs")
+    assert "OPENROUTER_API_KEY" in row["error"]
+    assert json.loads(row["stats"])["trigger"] == "schedule"  # metrics.py counts cron runs by this
 
 
 def test_dashboard_can_write_while_models_are_working(env, monkeypatch):

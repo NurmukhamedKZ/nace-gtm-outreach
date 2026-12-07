@@ -334,7 +334,8 @@ def main(argv=None):
     conn = db.connect()
     llm.meter.update(cost=0.0, ms=0)
     scorer = "none" if args.no_llm else "drex" if os.environ.get("NACE_API_KEY") else "haiku-fallback"
-    stats = {"repos": 0, "signals": 0, "leads": 0, "skipped": 0, "drafted": 0, "errors": 0, "scorer": scorer}
+    stats = {"repos": 0, "signals": 0, "leads": 0, "skipped": 0, "drafted": 0, "errors": 0, "scorer": scorer,
+             "trigger": os.environ.get("GITHUB_EVENT_NAME", "local")}
     before = {table: db.count(conn, table) for table in ("repos", "signals", "leads")}
     run_id = conn.execute("INSERT INTO pipeline_runs (started_at) VALUES (?)", (rules.iso(rules.now_utc()),)).lastrowid
     conn.commit()

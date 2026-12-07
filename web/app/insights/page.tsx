@@ -14,12 +14,12 @@ function Bar({ value, max }: { value: number; max: number }) {
   return <span className="block h-2 w-full rounded-sm bg-surface-2"><span className="block h-2 rounded-sm bg-ink-subtle" style={{ width: `${max ? Math.min(100, (value / max) * 100) : 0}%` }} /></span>
 }
 
-function Stat({ title, value, note }: { title: string; value: string; note: React.ReactNode }) {
+function Stat({ title, value, note, hint }: { title: string; value: string; note?: React.ReactNode; hint?: string }) {
   return (
-    <div className="card">
+    <div className="card" title={hint}>
       <h2>{title}</h2>
       <p className="mb-1 text-2xl font-semibold tracking-tight text-ink tabular-nums">{value}</p>
-      <p className="text-xs text-ink-subtle">{note}</p>
+      {note && <p className="text-xs text-ink-subtle">{note}</p>}
     </div>
   )
 }
@@ -81,9 +81,16 @@ export default async function Insights() {
         Data as of {new Date().toISOString().slice(11, 16)} UTC · {run.runs} pipeline {run.runs === 1 ? 'run' : 'runs'}
         {run.finished_at && ` · last finished ${ago(run.finished_at)}`}
       </p>
+      <section className="grid grid-cols-4 gap-3">
+        <Stat title="Drafts" value={String(f.drafted)} />
+        <Stat title="Cost per draft" value={f.drafted ? `$${((cost.cost ?? 0) / f.drafted).toFixed(4)}` : '—'} hint={`All in: $${(cost.cost ?? 0).toFixed(4)} (skipped leads too) / ${f.drafted} drafted`} />
+        <Stat title="Precision" value={pct(c.tp, c.tp + c.fp)} hint={`TP / (TP + FP) = ${c.tp} / ${c.tp + c.fp}`} note={c.tp + c.fp === 0 && labelHint} />
+        <Stat title="Approval rate" value={pct(f.approved, f.drafted)} hint={`approved / drafted = ${f.approved} / ${f.drafted}`} />
+      </section>
+
       <section>
-        <h2>Funnel (share of previous step)</h2>
-        <table>
+        <h2 title="percent = share of the previous step">Funnel</h2>
+        <table className="text-xs">
           <tbody>
             {funnel.map(([name, n, note], i) => (
               <tr key={name}>
@@ -98,11 +105,12 @@ export default async function Insights() {
         </table>
       </section>
 
+      <details>
+        <summary className="btn list-none">Details ▸</summary>
+        <div className="mt-4 space-y-6">
       <section className="grid grid-cols-4 gap-3">
-        <Stat title="Precision" value={pct(c.tp, c.tp + c.fp)} note={(c.tp + c.fp === 0 && labelHint) || `TP / (TP + FP) = ${c.tp} / ${c.tp + c.fp}`} />
-        <Stat title="Agreement" value={pct(c.tp + c.tn, c.n)} note={(c.n === 0 && labelHint) || `(TP + TN) / N = ${c.tp + c.tn} / ${c.n} labeled`} />
-        <Stat title="Approval rate" value={pct(f.approved, f.drafted)} note={`approved / drafted = ${f.approved} / ${f.drafted}`} />
-        <Stat title="Edited" value={pct(f.edited, f.drafted)} note={`edited / drafted = ${f.edited} / ${f.drafted}`} />
+        <Stat title="Agreement" value={pct(c.tp + c.tn, c.n)} hint={`(TP + TN) / N = ${c.tp + c.tn} / ${c.n} labeled`} />
+        <Stat title="Edited" value={pct(f.edited, f.drafted)} hint={`edited / drafted = ${f.edited} / ${f.drafted}`} />
       </section>
 
       <section className="grid grid-cols-2 gap-6">
@@ -132,16 +140,15 @@ export default async function Insights() {
         </div>
       </section>
 
-      <section className="grid grid-cols-5 gap-3">
-        <Stat title="Cost per draft, all included" value={f.drafted ? `$${((cost.cost ?? 0) / f.drafted).toFixed(4)}` : '—'} note={`total $${(cost.cost ?? 0).toFixed(4)} (skipped leads too) / ${f.drafted} drafted`} />
-        <Stat title="Cost per lead" value={cost.n ? `$${((cost.cost ?? 0) / cost.n).toFixed(4)}` : '—'} note={`${cost.n} processed leads`} />
-        <Stat title="Time per lead" value={cost.n ? `${avgSec.toFixed(1)} s` : '—'} note={`model calls only, ${((cost.latency ?? 0) / 60000).toFixed(1)} min in total`} />
-        <Stat title="Manual equivalent" value={`${((f.drafted * MANUAL_MIN) / 60).toFixed(1)} h`} note={`${f.drafted} drafted × ~${MANUAL_MIN} min by hand`} />
-        <Stat title="Speed-up" value={draftSec ? `×${Math.round((MANUAL_MIN * 60) / draftSec)}` : '—'} note={`~${MANUAL_MIN} min by hand vs ${draftSec.toFixed(1)} s per draft, all included`} />
+      <section className="grid grid-cols-4 gap-3">
+        <Stat title="Cost per lead" value={cost.n ? `$${((cost.cost ?? 0) / cost.n).toFixed(4)}` : '—'} hint={`${cost.n} processed leads`} />
+        <Stat title="Time per lead" value={cost.n ? `${avgSec.toFixed(1)} s` : '—'} hint={`model calls only, ${((cost.latency ?? 0) / 60000).toFixed(1)} min in total`} />
+        <Stat title="Manual equivalent" value={`${((f.drafted * MANUAL_MIN) / 60).toFixed(1)} h`} hint={`${f.drafted} drafted × ~${MANUAL_MIN} min by hand`} />
+        <Stat title="Speed-up" value={draftSec ? `×${Math.round((MANUAL_MIN * 60) / draftSec)}` : '—'} hint={`~${MANUAL_MIN} min by hand vs ${draftSec.toFixed(1)} s per draft, all included`} />
       </section>
 
       <section>
-        <h2>Draft model A/B</h2>
+        <h2>Draft model</h2>
         {models.length === 0 && <p className="text-ink-subtle">No drafts since then yet.</p>}
         <table>
           <thead><tr><th>model</th><th>drafts</th><th>generation cost per draft</th><th>approved</th><th>rejected</th><th>edited</th></tr></thead>
@@ -202,6 +209,8 @@ export default async function Insights() {
           </tbody>
         </table>
       </section>
+        </div>
+      </details>
     </div>
     </main>
     </>

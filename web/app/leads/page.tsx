@@ -9,6 +9,8 @@ type Row = {
   score: number | null; drex_fit: number | null; status: string; contacted_at: string | null; human_label: number | null; cost_usd: number; suppressed: number; drex_raw: string | null
 }
 
+const COLS = 'grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)_5rem_minmax(0,1.2fr)_4rem] gap-2 px-2 py-1'
+
 export default async function Leads({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const sp = await searchParams
   const one = (k: string) => (typeof sp[k] === 'string' ? (sp[k] as string) : '')
@@ -32,7 +34,7 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
     args,
   )
   const select = (name: string, value: string, options: string[]) => (
-    <select name={name} aria-label={name} defaultValue={value} className="field">
+    <select name={name} aria-label={name} defaultValue={value} className="field text-xs">
       <option value="">all {name === 'status' ? 'statuses' : `${name}s`}</option>
       {options.map((o) => <option key={o} value={o}>{o}</option>)}
     </select>
@@ -51,54 +53,46 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
         <input type="hidden" name="sort" value={asc ? 'asc' : 'desc'} />
         <button className="btn">Filter</button>
         <Link className="btn" href="/leads?status=outbox">Outbox</Link>
-        <Link className="ext" href="/leads">reset</Link>
+        {(product || status || channel) && <Link className="ext" href="/leads">reset</Link>}
         <span className="ml-auto text-ink-subtle">{rows.length} leads</span>
       </form>
-      <div className="overflow-x-auto">
-      <table>
-        <thead>
-          <tr>
-            <th>login</th><th>company</th><th>repo</th><th>product</th><th>channel</th>
-            <th aria-sort={asc ? 'ascending' : 'descending'}>
-              <Link href={{ pathname: '/leads', query: { product, status, channel, sort: asc ? 'desc' : 'asc' } }}>score {asc ? '↑' : '↓'}</Link>
-            </th>
-            <th>drex_fit</th><th>status</th><th>label</th><th>cost</th><th>actions</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((l) => (
-            <tr key={l.id}>
-              <td className="font-medium text-ink">{l.login}</td>
-              <td>{l.company ?? '—'}</td>
-              <td className="font-mono text-xs">{l.repo}</td>
-              <td>{l.product ?? '—'}</td>
-              <td>{l.channel ?? '—'}</td>
-              <td className="font-mono">{l.score?.toFixed(2) ?? '—'}</td>
-              <td className="font-mono">{l.drex_fit?.toFixed(2) ?? '—'}</td>
-              <td>
+      {/* <details> rows: the whole row opens, no client code */}
+      <div className="tabular-nums">
+        <div className={`${COLS} border-b border-hairline-strong text-xs font-medium text-ink-subtle`}>
+          <span>login</span><span>repo</span><span>product</span><span>status</span>
+          <Link aria-label={`sort by score, now ${asc ? 'ascending' : 'descending'}`} href={{ pathname: '/leads', query: { product, status, channel, sort: asc ? 'desc' : 'asc' } }}>score {asc ? '↑' : '↓'}</Link>
+        </div>
+        {rows.map((l) => (
+          <details key={l.id} className="border-b border-hairline open:bg-surface-1">
+            <summary className={`${COLS} list-none hover:bg-surface-1`}>
+              <span className="truncate font-medium text-ink">{l.login}</span>
+              <span className="truncate font-mono text-xs text-ink-muted">{l.repo}</span>
+              <span className="text-ink-muted">{l.product ?? '—'}</span>
+              <span className="text-ink-muted">
                 {l.status}{!!l.suppressed && <span className="ml-1 text-danger">· suppressed</span>}
                 {l.status === 'skipped' && <span className="block text-xs text-ink-subtle">{whySkipped(l.drex_raw, l.product, l.drex_fit)}</span>}
-              </td>
-              <td>{l.human_label === null ? '—' : l.human_label ? 'fit' : 'no fit'}</td>
-              <td className="font-mono">${l.cost_usd.toFixed(4)}</td>
-              <td className="whitespace-nowrap">
-                <div className="flex gap-2">
-                <Link className="ext" href={`/?lead=${l.id}`}>Open</Link>
-                {l.status === 'sent' && l.contacted_at && (
-                  <form action={markReplied}><button className="ext" name="id" value={l.id}>Mark replied</button></form>
-                )}
-                {!l.suppressed && (
-                  <details>
-                    <summary className="text-ink-subtle hover:text-ink">Suppress</summary>
-                    <form action={suppressLead}><button className="btn" name="id" value={l.id}>Never contact {l.login}</button></form>
-                  </details>
-                )}
-                </div>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+              </span>
+              <span className="font-mono text-ink-muted">{l.score?.toFixed(2) ?? '—'}</span>
+            </summary>
+            <div className="flex flex-wrap items-center gap-4 px-2 pb-2 text-xs text-ink-subtle">
+              <span>company {l.company ?? '—'}</span>
+              <span>channel {l.channel ?? '—'}</span>
+              <span>drex_fit {l.drex_fit?.toFixed(2) ?? '—'}</span>
+              <span>label {l.human_label === null ? '—' : l.human_label ? 'fit' : 'no fit'}</span>
+              <span>cost ${l.cost_usd.toFixed(4)}</span>
+              <Link className="ext" href={`/?lead=${l.id}`}>Open</Link>
+              {l.status === 'sent' && l.contacted_at && (
+                <form action={markReplied}><button className="ext" name="id" value={l.id}>Mark replied</button></form>
+              )}
+              {!l.suppressed && (
+                <details>
+                  <summary className="hover:text-ink">Suppress</summary>
+                  <form action={suppressLead}><button className="btn" name="id" value={l.id}>Never contact {l.login}</button></form>
+                </details>
+              )}
+            </div>
+          </details>
+        ))}
       </div>
       {rows.length === 0 && <p className="p-4 text-ink-subtle">No leads match.</p>}
     </div>

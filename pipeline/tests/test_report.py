@@ -49,7 +49,7 @@ def conn(tmp_path, request):
 
 def test_numbers(conn):
     m = metrics.collect(conn)
-    assert m["funnel"] == [("repos", 2), ("signals", 4), ("leads", 6), ("processed", 5), ("drafted", 2),
+    assert m["funnel"] == [("repos", 2), ("signals", 4), ("leads", 6), ("processed", 5), ("fit", 2), ("drafted", 2),
                            ("approved", 1), ("sent", 2), ("click", 1), ("reply", 0)]
     assert m["sent_dry_run"] == 1
     # fit = product != 'none' and drex_fit >= 0.35: ann, bob, fay

@@ -28,6 +28,7 @@ def collect(conn):
 
     funnel = [("repos", db.count(conn, "repos")), ("signals", db.count(conn, "signals")),
               ("leads", db.count(conn, "leads")), ("processed", one("SELECT count(*) FROM leads WHERE status<>'new'")),
+              ("fit", one("SELECT count(*) FROM leads WHERE status NOT IN ('new','skipped')")),
               ("drafted", one("SELECT count(DISTINCT lead_id) FROM drafts")),
               *((kind, events(kind)) for kind in ("approved", "sent", "click", "reply"))]
 

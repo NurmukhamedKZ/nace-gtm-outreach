@@ -27,7 +27,8 @@ export default async function Insights() {
     all<Record<string, number>>(`SELECT
       (SELECT count(*) FROM signals) signals,
       (SELECT count(*) FROM leads) leads,
-      (SELECT count(*) FROM leads WHERE status<>'skipped') kept,
+      (SELECT count(*) FROM leads WHERE status<>'new') processed,
+      (SELECT count(*) FROM leads WHERE status NOT IN ('new','skipped')) fit,
       (SELECT count(DISTINCT lead_id) FROM drafts) drafted,
       ${distinct('approved')} approved,
       ${distinct('sent')} sent,
@@ -51,7 +52,8 @@ export default async function Insights() {
   ])
 
   const funnel: [string, number, string?][] = [
-    ['signals', f.signals], ['leads', f.leads], ['not skipped', f.kept], ['drafted', f.drafted], ['approved', f.approved],
+    ['signals', f.signals], ['leads', f.leads], ['processed', f.processed], ['fit', f.fit], ['drafted', f.drafted],
+    ['approved', f.approved],
     ['sent', f.sent, f.sent - f.sent_real ? `${f.sent - f.sent_real} of them dry-run` : undefined],
     ['click', f.click], ['reply', f.reply],
   ]

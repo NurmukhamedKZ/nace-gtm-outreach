@@ -252,6 +252,9 @@ def test_evidence_looks_past_signals_without_code(monkeypatch):
     signals = [sig(kind="pr", ref=f"#{n}", repo="a/b", url="u", snippet="s") for n in range(1, 5)]
     assert [s["file"] for s in run.sources_for(CFG, signals)] == ["x.py"]
     assert run.extract_evidence(CFG, "router", signals[:3]) == []
+    monkeypatch.setattr(github, "get", lambda *a, **k: [{"filename": "AGENTS.md", "status": "added", "blob_url": "u",
+                                                         "patch": "@@ -0,0 +1 @@\n+Router notes"}])
+    assert run.sources_for(CFG, signals[:1]) == []  # prose is not evidence about code
 
 
 # --- rate limits ---
@@ -318,7 +321,7 @@ class Fakes:
                 {"source": "s1", "quote": "r = Router(model_list=m)", "why_relevant": "routing"},
                 {"source": "s1", "quote": "invented code", "why_relevant": "hallucinated"}]})
         link = prompt.split("LINK: ")[1].split()[0] if "LINK: " in prompt else ""
-        code = json.loads(prompt.split("EVIDENCE (")[1].split(":\n", 1)[1].split("\n\nFACTS")[0])[0]["url"]
+        code = json.loads(prompt.split("\nEVIDENCE:\n")[1].split("\n\nFACTS")[0])[0]["url"]
         body = self.draft_body.replace("{link}", link).replace("{code}", code)
         return "```json\n" + json.dumps({"subject": "router", "body": body,
                                           "claims": [{"quote": "r = Router(model_list=m)", "source": "evidence:e1"}]}) + "\n```"

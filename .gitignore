@@ -12,3 +12,4 @@ __pycache__/
 blind_*.csv
 .vercel
 .env*
+*.log

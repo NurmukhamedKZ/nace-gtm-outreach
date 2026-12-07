@@ -25,7 +25,8 @@ class Discover:
     def __init__(self, conn, cfg):
         self.conn, self.cfg, self.now = conn, cfg, rules.now_utc()
         self.dirty = set()  # logins with a new or updated signal
-        self.errors = 0
+        self.errors = self.ok = 0
+        self.staff = set()  # owners and members of a seed repo seen in this run
         self._repos = {}
 
     def repo(self, full_name):
@@ -45,17 +46,19 @@ class Discover:
         if db.upsert_signal(self.conn, signal | {"login": login}):
             self.dirty.add(login)
 
-    def each(self, source, items, handle):
-        """Process items one by one; the cursor moves only if none of them failed."""
+    def each(self, source, items, handle, rotate=False):
+        """Process items one by one. A cursor that filters by time moves only if nothing failed;
+        a `rotate` cursor just says whose turn it was."""
+        self.ok += 1
         failed = False
         for item in items:
             try:
                 handle(item)
-            except Exception:
-                log.exception("%s: item failed", source)
-                failed = True
+            except Exception as error:
+                log.warning("%s: item failed: %s", source, error, exc_info=not github.is_gone(error))
+                failed = failed or not github.is_gone(error)
                 self.errors += 1
-        if not failed:
+        if rotate or not failed:
             db.set_cursor(self.conn, source, rules.iso(self.now))
 
     def source_failed(self, source):
@@ -89,6 +92,8 @@ class Discover:
         login = user.get("login")
         if not login or rules.is_bot(login, user.get("type")):
             return
+        if item.get("author_association") in ("OWNER", "MEMBER", "COLLABORATOR"):
+            self.staff.add(login)
         kind = "pr" if "pull_request" in item else "issue"
         ref = f"#{item['number']}"
         if db.signal_seen(self.conn, full_name, kind, ref, item["updated_at"]):
@@ -115,9 +120,10 @@ class Discover:
             try:
                 items = github.search_code(query["q"])
                 log.info("%s: %s hits", source, len(items))
-                self.each(source, items, lambda item: self.code_item(query, item))
+                self.each(source, items, lambda item: self.code_item(query, item), rotate=True)
             except Exception:
                 self.source_failed(source)
+                db.set_cursor(self.conn, source, rules.iso(self.now))  # do not let it block the other queries
 
     def code_item(self, query, item):
         full_name, path = item["repository"]["full_name"], item["path"]
@@ -129,7 +135,7 @@ class Discover:
         if level == "S":
             snippet = next((line for line in lines if rules.dep_match(pattern, line)), None)
         elif level == "M":
-            snippet = next((line for line in lines if rules.find(pattern, line)), None)
+            snippet = next((line for line in lines if not rules.is_comment(line) and rules.find(pattern, line)), None)
         else:
             snippet = path if rules.path_match(pattern, path) else None
         if snippet is None:

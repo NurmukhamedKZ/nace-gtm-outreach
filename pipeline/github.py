@@ -31,6 +31,11 @@ def rate_wait(status, headers, text, now):
     return 60 if "rate limit" in text.lower() else None
 
 
+def is_gone(error):
+    """Deleted, blocked or unreadable for good: retrying will not help."""
+    return isinstance(error, httpx.HTTPStatusError) and error.response.status_code in (404, 409, 410, 422, 451)
+
+
 def request(method, path, **kwargs):
     for attempt in range(4):
         try:

@@ -1,7 +1,10 @@
+import base64
 import json
+import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import httpx
 import pytest
 
 import db
@@ -99,6 +102,14 @@ def test_dependency_matching():
     assert not rules.dep_match("langchain", "langchain-openai==1")
 
 
+def test_comments_are_not_signals():
+    assert not rules.dep_match("litellm", "    # via litellm")
+    assert not rules.dep_match("litellm", "openai==1  # replaces litellm")
+    assert rules.match_line(CFG, "x.go", "// startup reconciliation runs") is None
+    assert rules.match_line(CFG, "x.py", "# r = Router(a)") is None
+    assert [q["q"] for q in rules.code_queries(CFG) if q["pattern"] == ".cursor/rules"] == ["path:.cursor/rules"]
+
+
 def test_scan_pr_files_takes_added_lines_only_and_skips_own_package():
     files = [{"filename": "app/x.py", "patch":
               "@@ -1,2 +10,3 @@\n import os\n-r = Router(a)\n+import litellm\n+r = Router(b)"}]
@@ -154,6 +165,12 @@ def test_company_and_email():
     assert rules.usable_email("1+a@users.noreply.github.com") is None
     assert rules.usable_email(" A@Corp.IO ") == "a@corp.io"
     assert rules.usable_email(None) is None
+    assert rules.usable_email("a@alices-macbook-pro.local") is None
+    assert rules.usable_email("a@localhost") is None
+    assert rules.works_for("@ClickHouse ", None, "ClickHouse")
+    assert rules.works_for(None, "a@berri.ai", "BerriAI")
+    assert not rules.works_for("Acme", "a@gmail.com", "BerriAI")
+    assert not rules.works_for(None, None, "BerriAI")
     assert rules.company("@Acme ", "a@corp.io", "org") == "Acme"
     assert rules.company(None, "a@corp.io", "org") == "corp.io"
     assert rules.company("", "a@gmail.com", "org") == "org"
@@ -201,20 +218,28 @@ def test_template_selection(conn):
 
 def test_check_draft():
     facts = {"latency": "median ~171 ms", "price": "$0.03 per 1M tokens"}
-    evidence = [{"id": "e1", "line": 42, "quote": 'model="gpt-5"', "url": "https://github.com/a/b/blob/x/r.py#L42"}]
+    code = "https://github.com/a/b/blob/x/r.py#L42"
+    evidence = [{"id": "e1", "file": "r.py", "line": 42, "quote": 'model="gpt-5"', "url": code,
+                 "why_relevant": "saves 90 percent"}]
     link = "http://localhost:3000/r/ab12"
-    body = f"Line 42 pins gpt-5. Drex answers in ~171 ms, fallback below 0.8. {link}"
+    body = f"Line 42 pins gpt-5 ({code}). Drex answers in ~171 ms, fallback below 0.8. {link}"
     claims = [{"quote": "pins gpt-5", "source": "evidence:e1"}, {"quote": "~171 ms", "source": "fact:latency"},
               {"quote": "not in body", "source": "fact:latency"}, {"quote": "Drex", "source": "fact:made_up"},
               {"quote": "Drex", "source": "evidence:e9"}, "junk"]
     kept, problems = rules.check_draft(body, claims, evidence, facts, link, "email")
     assert [c["source"] for c in kept] == ["evidence:e1", "fact:latency"]
     assert problems == []
-    _, problems = rules.check_draft(f"40% cheaper, #1 model. {link}", None, evidence, facts, link, "email")
-    assert len(problems) == 2
-    _, problems = rules.check_draft("no link here", [], evidence, facts, link, "email")
-    assert len(problems) == 1
-    assert rules.check_draft("no link here", [], evidence, facts, link, "github")[1] == []
+
+    def problems_of(text, channel="email"):
+        return rules.check_draft(text, [], evidence, facts, link, channel)[1]
+
+    assert len(problems_of(f"40% cheaper, #1 model. {code} {link}")) == 2
+    assert len(problems_of(f"90 percent. {code} {link}")) == 1  # Haiku's own words are not a source
+    assert len(problems_of(f"no code link {link}")) == 1
+    assert len(problems_of(f"no tracking link {code}")) == 1
+    assert len(problems_of(f"{code} {link} https://evil.example/x")) == 1
+    assert problems_of("A technical comment.", "github") == []
+    assert len(problems_of(f"See {code}", "github")) == 1
 
 
 def test_evidence_looks_past_signals_without_code(monkeypatch):
@@ -248,7 +273,8 @@ class Fakes:
         self.calls = []
         self.updated = rules.iso(datetime.now(timezone.utc) - timedelta(days=1))
         self.profile_email = profile_email
-        self.draft_body = "Hi Alice, saw r = Router(model_list=m). {link}\nP.S. I'm working on a GTM project with Nace."
+        self.association = "CONTRIBUTOR"
+        self.draft_body = "Hi Alice, saw r = Router(model_list=m): {code} {link}\nP.S. I'm working on a GTM project with Nace."
         monkeypatch.setattr(github, "get", self.get)
         monkeypatch.setattr(drex, "ask", self.drex)
         monkeypatch.setattr(llm, "chat", self.chat)
@@ -258,7 +284,7 @@ class Fakes:
         if path == "/repos/BerriAI/litellm/issues":
             return [{"number": 5, "title": "Add router", "body": "", "updated_at": self.updated,
                      "html_url": "https://github.com/BerriAI/litellm/pull/5", "pull_request": {},
-                     "user": {"login": "alice", "type": "User"}}]
+                     "user": {"login": "alice", "type": "User"}, "author_association": self.association}]
         if path.endswith("/issues"):
             return []
         if path == "/repos/BerriAI/litellm/pulls/5/files":
@@ -291,8 +317,9 @@ class Fakes:
             return json.dumps({"evidence": [
                 {"source": "s1", "quote": "r = Router(model_list=m)", "why_relevant": "routing"},
                 {"source": "s1", "quote": "invented code", "why_relevant": "hallucinated"}]})
-        link = prompt.split("LINK: ")[1].split()[0]
-        body = self.draft_body.replace("{link}", link)
+        link = prompt.split("LINK: ")[1].split()[0] if "LINK: " in prompt else ""
+        code = json.loads(prompt.split("EVIDENCE (")[1].split(":\n", 1)[1].split("\n\nFACTS")[0])[0]["url"]
+        body = self.draft_body.replace("{link}", link).replace("{code}", code)
         return "```json\n" + json.dumps({"subject": "router", "body": body,
                                           "claims": [{"quote": "r = Router(model_list=m)", "source": "evidence:e1"}]}) + "\n```"
 
@@ -391,3 +418,168 @@ def test_fatal_error_is_recorded(env, monkeypatch):
     with pytest.raises(llm.Fatal):
         run.main(["--only", "seed"])
     assert "OPENROUTER_API_KEY" in rows(env, "SELECT error FROM pipeline_runs")[0]["error"]
+
+
+def test_dashboard_can_write_while_models_are_working(env, monkeypatch):
+    fakes = Fakes(monkeypatch)
+    real_chat = fakes.chat
+
+    def chat(model, prompt):
+        web = sqlite3.connect(env / "t.db", timeout=0)
+        web.execute("UPDATE settings SET value=value")  # raises "database is locked" if the pipeline holds it
+        web.commit()
+        web.close()
+        return real_chat(model, prompt)
+
+    monkeypatch.setattr(llm, "chat", chat)
+    run.main(["--only", "seed"])
+    assert rows(env, "SELECT status FROM leads") == [{"status": "drafted"}]
+
+
+def test_maintainers_and_vendor_staff_are_not_leads(env, monkeypatch):
+    fakes = Fakes(monkeypatch)
+    fakes.association = "MEMBER"
+    run.main(["--only", "seed"])
+    [lead] = rows(env, "SELECT status, drex_raw FROM leads")
+    assert (lead["status"], json.loads(lead["drex_raw"])["skip_reason"]) == ("skipped", "vendor_staff")
+    assert fakes.calls == []
+
+    fakes.association, fakes.profile_email = "CONTRIBUTOR", "alice@berri.ai"
+    db.connect(f"file:{env}/t.db").execute("DELETE FROM cursors").connection.commit()
+    run.main(["--only", "seed"])
+    assert fakes.calls == []
+    assert json.loads(rows(env, "SELECT drex_raw FROM leads")[0]["drex_raw"])["skip_reason"] == "vendor_staff"
+
+
+def test_skipped_lead_is_looked_at_again_only_when_its_signal_changes(env, monkeypatch):
+    fakes = Fakes(monkeypatch)
+    monkeypatch.setattr(drex, "ask", lambda state: fakes.calls.append("drex") or drex.parse(
+        {"answers": {"product": {"choice": "none", "probabilities": {"none": 1}},
+                     "worth_contacting": {"noul": 0.9}}}, "drex"))
+    run.main(["--only", "seed"])
+    run.main(["--only", "seed"])
+    assert fakes.calls == ["drex"]
+    fakes.updated = rules.iso(datetime.now(timezone.utc))
+    run.main(["--only", "seed"])
+    assert fakes.calls == ["drex", "drex"]
+    assert rows(env, "SELECT status FROM leads") == [{"status": "skipped"}]
+
+
+def test_code_search_stars_and_github_channel(env, monkeypatch):
+    fakes = Fakes(monkeypatch)
+    now = fakes.updated
+    manifest = base64.b64encode(b"flask\nlitellm==1.0\n").decode()
+
+    def get(path, params=None, accept=None):
+        if path == "/repos/alice/gw/commits":
+            return [{"author": {"login": "alice"}, "commit": {"committer": {"date": now}}}]
+        if path == "/repos/alice/gw/contents/requirements.txt":
+            return {"path": "requirements.txt", "content": manifest,
+                    "html_url": "https://github.com/alice/gw/blob/s/requirements.txt"}
+        if path == "/repos/alice/gw":
+            return {"description": "gateway", "stargazers_count": 1, "fork": False, "archived": False,
+                    "pushed_at": now, "owner": {"type": "User"}}
+        if path == "/repos/carol/tool/readme":
+            return {"path": "README.md", "content": base64.b64encode(b"r = Router(model_list=m)").decode(),
+                    "html_url": "https://github.com/carol/tool/blob/s/README.md"}
+        if path == "/users/carol":
+            return {"email": "carol@carol.dev", "followers": 0}
+        if path == "/users/carol/orgs":
+            return []
+        return fakes.get(path, params, accept)
+
+    hit = {"repository": {"full_name": "alice/gw", "fork": False}, "path": "requirements.txt",
+           "html_url": "https://github.com/alice/gw/blob/s/requirements.txt",
+           "text_matches": [{"fragment": "flask\nlitellm==1.0"}]}
+    node = {"nameWithOwner": "carol/tool", "name": "tool", "description": "agent", "stargazerCount": 0,
+            "pushedAt": now, "isArchived": False}
+    monkeypatch.setattr(github, "get", get)
+    monkeypatch.setattr(github, "search_code", lambda q: [hit] if q == '"litellm" filename:requirements.txt' else [])
+    monkeypatch.setattr(github, "graphql", lambda query, v: {"repository": {"stargazers": {"edges": [
+        {"starredAt": now, "node": {"login": "carol", "repositories": {"nodes": [node]}}}] if v["name"] == "RouteLLM" else []}}})
+
+    def chat(model, prompt):
+        if model == llm.HAIKU:
+            line = "litellm==1.0" if "litellm==1.0" in prompt else "r = Router(model_list=m)"
+            return json.dumps({"evidence": [{"source": "s1", "quote": line, "why_relevant": "x"}]})
+        return fakes.chat(model, prompt)
+
+    monkeypatch.setattr(llm, "chat", chat)
+    fakes.draft_body = "Saw this: {code} {link}"
+    run.main(["--only", "code", "--max-queries", "200"])
+    run.main(["--only", "stars"])
+    got = {r["login"]: r for r in rows(env, "SELECT l.login, l.status, d.body, d.evidence FROM leads l"
+                                            " LEFT JOIN drafts d ON d.lead_id=l.id")}
+    assert got["alice"]["status"] == got["carol"]["status"] == "drafted"
+    assert "requirements.txt#L2" in got["alice"]["body"]
+    assert "README.md#L1" in got["carol"]["body"]
+
+    # an issue in a popular repo gets a GitHub comment: no subject, no links
+    monkeypatch.setattr(github, "get", lambda path, params=None, accept=None:
+                        [{"number": 7, "title": "rate limit errors", "body": "we hit them daily", "updated_at": now,
+                          "html_url": "https://github.com/BerriAI/litellm/issues/7",
+                          "user": {"login": "dave", "type": "User"}}] if path == "/repos/BerriAI/litellm/issues"
+                        else [] if path.endswith(("/issues", "/orgs")) and path != "/repos/BerriAI/litellm/issues/7"
+                        else {"title": "rate limit errors", "body": "we hit them daily"} if path.endswith("/issues/7")
+                        else {"followers": 0} if path == "/users/dave" else fakes.get(path, params, accept))
+    monkeypatch.setattr(llm, "chat", lambda model, prompt: json.dumps(
+        {"evidence": [{"source": "s1", "quote": "we hit them daily", "why_relevant": "x"}]} if model == llm.HAIKU
+        else {"subject": "no", "body": "Try routing around it.", "claims": []}))
+    run.main(["--only", "seed"])
+    [row] = rows(env, "SELECT d.channel, d.subject, d.target_url FROM drafts d JOIN leads l ON l.id=d.lead_id"
+                      " WHERE l.login='dave'")
+    assert row == {"channel": "github", "subject": None, "target_url": "https://github.com/BerriAI/litellm/issues/7"}
+
+
+def http_error(status):
+    request = httpx.Request("GET", "https://api.github.com/x")
+    return httpx.HTTPStatusError(str(status), request=request, response=httpx.Response(status, request=request))
+
+
+def test_a_gone_file_does_not_fail_the_lead(monkeypatch):
+    def get(path, params=None, accept=None):
+        if path.endswith("gone.py"):
+            raise http_error(404)
+        return {"path": "b.py", "content": base64.b64encode(b"x").decode(), "html_url": "u"}
+
+    monkeypatch.setattr(github, "get", get)
+    signals = [sig(ref="gone.py", snippet="x", url="u"), sig(ref="b.py", snippet="x", url="u")]
+    assert [s["file"] for s in run.sources_for(CFG, signals)] == ["b.py"]
+
+
+def test_failed_code_query_still_rotates(env, monkeypatch):
+    Fakes(monkeypatch)
+    monkeypatch.setattr(github, "search_code", lambda q: [{}])  # every item is broken
+    run.main(["--only", "code", "--max-queries", "1", "--no-llm"])
+    assert len(rows(env, "SELECT * FROM cursors")) == 1
+
+
+def test_run_fails_loudly_when_everything_fails(env, monkeypatch):
+    Fakes(monkeypatch)
+    monkeypatch.setattr(github, "get", lambda *a, **k: (_ for _ in ()).throw(http_error(401)))
+    with pytest.raises(RuntimeError):
+        run.main(["--only", "seed"])
+    assert "every GitHub source failed" in rows(env, "SELECT error FROM pipeline_runs")[0]["error"]
+
+
+def test_run_stops_after_five_failed_leads_in_a_row(env, monkeypatch):
+    Fakes(monkeypatch)
+    conn = db.connect(f"file:{env}/t.db")
+    db.save_repo(conn, repo(pushed_at=rules.iso(datetime.now(timezone.utc))))
+    for n in range(8):
+        db.upsert_signal(conn, sig(repo="acme/app", ref=f"f{n}", login=f"u{n}", url="u", snippet="s",
+                                   updated_at=rules.iso(datetime.now(timezone.utc))))
+    tried = []
+    monkeypatch.setattr(run, "process_lead", lambda *a: tried.append(1) or 1 / 0)
+    monkeypatch.setattr(github, "search_code", lambda q: [])
+    with pytest.raises(RuntimeError):
+        run.main(["--only", "code", "--max-queries", "1"])
+    assert len(tried) == 5
+
+
+@pytest.mark.parametrize("status,error", [(401, llm.Fatal), (402, llm.Fatal), (403, RuntimeError), (400, RuntimeError)])
+def test_model_api_errors(monkeypatch, status, error):
+    monkeypatch.setattr(httpx, "post", lambda *a, **k: httpx.Response(status, text="no"))
+    with pytest.raises(error) as caught:
+        llm.post("https://x", "k", {})
+    assert type(caught.value) is error

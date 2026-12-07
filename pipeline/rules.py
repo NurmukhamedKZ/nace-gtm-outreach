@@ -45,8 +45,13 @@ def find(pattern, text):
     return re.search(head + re.escape(pattern) + tail, text.replace("'", '"'), flags)
 
 
+def is_comment(line):
+    return line.lstrip().startswith(("#", "//", "/*", "* ", "<!--"))
+
+
 def dep_match(package, line):
-    """A manifest line naming the package, or a Python import of it."""
+    """A manifest line naming the package, or a Python import of it. Comments do not count."""
+    line = re.split(r"(?:^|\s)(?:#|//)", line)[0]  # "# via litellm" is not a dependency
     name = package.lower().replace("_", "-")
     if re.search(rf"(?<![\w@/.-]){re.escape(name)}(?![\w.-])", line.lower().replace("_", "-")):
         return True
@@ -72,6 +77,8 @@ def added_lines(patch):
 
 def match_line(cfg, path, line, own=None):
     """Best (strength, product, pattern) for one line of code, or None. `own` is the repo's own package."""
+    if is_comment(line):
+        return None
     is_manifest = bool(MANIFEST.search(path))
     is_import = line.lstrip().startswith(("import ", "from "))
     if is_manifest or is_import:
@@ -130,7 +137,7 @@ def code_queries(cfg):
         for pattern in spec.get("medium", []):
             words = re.sub(r"[^\w.\- ]+", " ", pattern).strip()  # code search ignores punctuation anyway
             queries.append((f'"{words}"', "M", pattern))
-        queries += [(f"filename:{p.rsplit('/', 1)[-1]}", "files", p) for p in spec.get("files", [])]
+        queries += [(f"{'path' if '/' in p else 'filename'}:{p}", "files", p) for p in spec.get("files", [])]
         per_product.append([{"q": q, "level": level, "pattern": pattern, "product": product}
                             for q, level, pattern in queries])
     return [q for group_ in zip_longest(*per_product) for q in group_ if q]
@@ -164,7 +171,18 @@ def repo_blocked(repo, cfg, now, seed=False):
 
 def usable_email(email):
     email = (email or "").strip().lower()
-    return email if "@" in email and "noreply" not in email else None
+    domain = email.rpartition("@")[2]
+    # commits often carry a machine name such as alice@alices-mbp.local
+    deliverable = "." in domain and not domain.endswith((".local", ".lan", ".localdomain", ".internal", ".home"))
+    return email if "@" in email and "noreply" not in email and deliverable else None
+
+
+def works_for(company_, email, owner):
+    """Does the company field or the email domain name this GitHub owner (berri.ai ~ BerriAI)?"""
+    def plain(text):
+        return re.sub(r"[^a-z0-9]", "", text.lower())
+
+    return any(plain(value).startswith(plain(owner)) for value in (company_, (email or "").partition("@")[2]) if value)
 
 
 def company(profile_company, email, org):
@@ -210,14 +228,27 @@ def check_draft(body, claims, evidence, facts, link, channel_):
     sources = {f"fact:{k}" for k in facts} | {f"evidence:{e['id']}" for e in evidence}
     kept = [c for c in claims or [] if isinstance(c, dict) and c.get("source") in sources
             and isinstance(c.get("quote"), str) and c["quote"] and c["quote"] in body]
-    text = re.sub(r"https?://\S+", " ", body)
+    text, tracking, code = body, 0, 0
+    for url in sorted({e["url"] for e in evidence} | {link}, key=len, reverse=True):  # "#L42" before "#L4"
+        if url == link:
+            tracking = text.count(url)
+        else:
+            code += text.count(url)
+        text = text.replace(url, " ")
+    foreign = "://" in text
+    text = re.sub(r"https?://\S+", " ", text)
+    # numbers must come from the repository itself, not from Haiku's comments about it
+    known = " ".join(map(str, facts.values())) + " " + " ".join(
+        f"{e.get('quote')} {e.get('file')} {e.get('line')}" for e in evidence)
     # 0.8 is the fallback threshold from the spec and the default template, not a claim about Nace
-    unknown = numbers(text) - numbers(" ".join(map(str, facts.values())) + json.dumps(evidence)) - {"0.8"}
+    unknown = numbers(text) - numbers(known) - {"0.8"}
     problems = []
     if unknown:
         problems.append(f"numbers that are not in FACTS or EVIDENCE: {', '.join(sorted(unknown))}")
     if re.search(r"#1(?!\d)", text):
         problems.append('never claim "#1"')
-    if channel_ == "email" and body.count(link) != 1:
-        problems.append("the body must contain the LINK exactly once")
+    if channel_ == "email" and (tracking != 1 or code != 1 or foreign):
+        problems.append("the body needs exactly two links: LINK once and one EVIDENCE url, copied as is")
+    if channel_ == "github" and (tracking or code or foreign):
+        problems.append("a GitHub comment must not contain links")
     return kept, problems

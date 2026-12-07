@@ -10,7 +10,10 @@ negative: [tutorial, course, homework, awesome-, example, demo]
 # Nace, competitors and the owners of the source packages (seed_repos are exempt).
 exclude_owners: [nace-ai, naceai, typesafe-ai, Not-Diamond, withmartian, OpenRouterTeam, Portkey-AI,
                  BerriAI, lm-sys, aurelio-labs, browser-use, run-llama, docling-project,
-                 langchain-ai, instructor-ai, dottxt-ai, guidance-ai]
+                 langchain-ai, instructor-ai, dottxt-ai, guidance-ai, browserbase, Skyvern-AI, tinyfish-io,
+                 confident-ai, explodinggradients, promptfoo, truera, guardrails-ai, protectai, stanfordnlp,
+                 PrefectHQ, crewAIInc, huggingface, Unstructured-IO, ollama, vllm-project, chroma-core,
+                 cohere-ai, AnswerDotAI]
 
 products:
   drex:

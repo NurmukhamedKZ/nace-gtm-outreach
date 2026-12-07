@@ -25,7 +25,7 @@ def post(url, key, body):
                     raise
                 time.sleep(2 ** attempt)
                 continue
-            if response.status_code in (401, 402, 403):
+            if response.status_code in (401, 402):  # 403 may be moderation of one lead's text
                 raise Fatal(f"{url} -> {response.status_code}: {response.text[:300]}")
             if (response.status_code == 429 or response.status_code >= 500) and attempt < 3:
                 wait_ms = response.headers.get("retry-after-ms")

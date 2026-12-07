@@ -11,3 +11,10 @@ open_weights: "Drex 2.0 has open weights (35B MoE, ~3B active), runs in Ollama /
 sdk: "pip install nace-sdk / npm install nace-sdk"
 mcp: "claude mcp add nace -- uvx nace-mcp"
 confidence: "Drex returns a probability per option, so you can fall back to your current LLM below a confidence threshold"
+# Что делает каждый продукт (чтобы письмо не путало Drex-решения с парсингом документов)
+product_docs: "Nace Document Intelligence parses, splits, classifies, extracts and grounds 36 file types (POST /v1/documents/{tool}); it is not the Drex decision model"
+ndi_benchmark: "Parse Index 0.834 at $7 per 1,000 pages vs LlamaParse Agentic 0.820 at $13.80 (vendor-reported)"
+product_router: "Drex Router picks the LLM and reasoning effort for each request or agent step (POST /v1/route)"
+product_search: "Drex for Search: decision-powered retrieval over your files, with CLI, SDKs, MCP and REST"
+product_browser: "Drex Max scores candidate actions from a screenshot so a browser agent picks its next click"
+product_finance: "Drex Max Finance is post-trained for filings, credit, fraud and AML, markets and compliance"

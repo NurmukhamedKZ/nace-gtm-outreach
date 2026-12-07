@@ -20,7 +20,7 @@ from discover import Discover
 
 log = logging.getLogger("run")
 PRODUCT_NAMES = {"drex": "Drex", "router": "Drex Router", "browser": "Drex for browser agents",
-                 "docs": "Drex for document processing", "search": "Drex Search", "finance": "Drex Max Finance"}
+                 "docs": "Nace Document Intelligence", "search": "Drex Search", "finance": "Drex Max Finance"}
 
 
 def build_leads(conn, dirty, staff, now):

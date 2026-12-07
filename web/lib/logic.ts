@@ -76,21 +76,21 @@ export function parseList<T>(s: unknown): T[] {
   return Array.isArray(v) ? (v.filter(Boolean) as T[]) : []
 }
 
-type DrexAnswers = {
-  product?: { probabilities?: Record<string, unknown> }
-  worth_contacting?: { noul?: unknown; p_true?: unknown }
+type Drex = {
+  source?: string
+  skip_reason?: string
+  answers?: { product?: { probabilities?: Record<string, unknown> }; worth_contacting?: { noul?: unknown } }
 }
 
-/** Reads the API shape ({answers:{…, worth_contacting:{noul}}}) and the flat one in db/seed.sql (p_true). */
+/** drex_raw is the API response as is, plus source/skip_reason. `noul` is P(true). */
 export function parseDrex(s: unknown) {
-  const raw = parseJson<DrexAnswers & { answers?: DrexAnswers; source?: string; skip_reason?: string }>(s, {})
-  const a = raw.answers ?? raw
-  const worth = a.worth_contacting?.noul ?? a.worth_contacting?.p_true
+  const raw = parseJson<Drex>(s, {})
+  const worth = raw.answers?.worth_contacting?.noul
   return {
     source: raw.source,
     skipReason: raw.skip_reason,
     worth: typeof worth === 'number' ? worth : undefined,
-    probabilities: Object.entries(a.product?.probabilities ?? {})
+    probabilities: Object.entries(raw.answers?.product?.probabilities ?? {})
       .filter((e): e is [string, number] => typeof e[1] === 'number')
       .sort((x, y) => y[1] - x[1]),
   }

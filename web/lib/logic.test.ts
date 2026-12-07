@@ -92,10 +92,8 @@ test('parseList: valid JSON of the wrong shape does not crash the page', () => {
   assert.deepEqual(parseList('[null,"drex"]'), ['drex'])
 })
 
-test('parseDrex: real API shape, seed shape and junk', () => {
-  const real = '{"source":"haiku-fallback","answers":{"product":{"choice":"router","probabilities":{"none":0.1,"router":0.9}},"worth_contacting":{"noul":0.8}}}'
-  assert.deepEqual(parseDrex(real), { source: 'haiku-fallback', skipReason: undefined, worth: 0.8, probabilities: [['router', 0.9], ['none', 0.1]] })
-  const seed = '{"skip_reason":"no email","product":{"probabilities":{"docs":0.7,"x":"?"}},"worth_contacting":{"p_true":0.5}}'
-  assert.deepEqual(parseDrex(seed), { source: undefined, skipReason: 'no email', worth: 0.5, probabilities: [['docs', 0.7]] })
+test('parseDrex: API response shape and junk', () => {
+  const raw = '{"source":"haiku-fallback","skip_reason":"no email","answers":{"product":{"probabilities":{"none":0.1,"router":0.9,"x":"?"}},"worth_contacting":{"noul":0.8}}}'
+  assert.deepEqual(parseDrex(raw), { source: 'haiku-fallback', skipReason: 'no email', worth: 0.8, probabilities: [['router', 0.9], ['none', 0.1]] })
   assert.deepEqual(parseDrex('"x"'), { source: undefined, skipReason: undefined, worth: undefined, probabilities: [] })
 })

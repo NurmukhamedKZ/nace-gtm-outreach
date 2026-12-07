@@ -1,0 +1,11 @@
+# Allow list: the dashboard needs web/ and pipeline/facts.yaml, nothing else leaves the machine.
+/*
+!/web
+!/pipeline
+/pipeline/*
+!/pipeline/facts.yaml
+.env*
+*.db
+*.db-*
+node_modules
+.next

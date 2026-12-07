@@ -45,9 +45,9 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<Re
   return (
     <div className="grid h-full grid-cols-[15rem_minmax(0,1fr)_minmax(0,1fr)]">
       <aside className="flex min-h-0 flex-col border-r border-zinc-200">
-        <div className="flex gap-1 border-b border-zinc-200 p-2">
+        <div className="flex flex-wrap gap-1 border-b border-zinc-200 p-2">
           {[...TABS, ...(TABS.includes(tab) ? [] : [tab])].map((t) => (
-            <Link key={t} href={`/?q=${t}`} className={`rounded px-2 py-1 text-xs capitalize ${t === tab ? 'bg-zinc-900 text-white' : 'hover:bg-zinc-100'}`}>
+            <Link key={t} href={`/?q=${t}`} className={`rounded px-2 py-1 text-xs whitespace-nowrap capitalize ${t === tab ? 'bg-zinc-900 text-white' : 'hover:bg-zinc-100'}`}>
               {t} {counts.find((c) => c.status === t)?.n ?? 0}
             </Link>
           ))}

@@ -1,15 +1,71 @@
 @import "tailwindcss";
 
-body { @apply bg-white text-sm text-zinc-900; }
-:focus-visible { @apply outline-2 outline-offset-1 outline-blue-600; }
-h2 { @apply mb-1 text-xs font-semibold uppercase tracking-wide text-zinc-500; }
-a.ext { @apply text-blue-700 underline-offset-2 hover:underline; }
-button, summary { @apply cursor-pointer; }
-.btn { @apply rounded border border-zinc-300 bg-white px-2 py-1 hover:bg-zinc-100 disabled:opacity-50; }
-.btn-primary { @apply border-zinc-900 bg-zinc-900 text-white hover:bg-zinc-700; }
-.btn-danger { @apply border-red-300 text-red-700 hover:bg-red-50; }
-.field { @apply rounded border border-zinc-300 px-2 py-1; }
-table { @apply w-full border-collapse text-left; }
-th { @apply border-b border-zinc-300 px-2 py-1 text-xs font-semibold text-zinc-500; }
-td { @apply border-b border-zinc-100 px-2 py-1 align-top; }
-kbd { @apply rounded border border-zinc-300 bg-zinc-50 text-zinc-700 px-1 font-mono text-xs; }
+/* Dark only, tokens from docs/design.md and design2.md. Components use these names, never raw colors. */
+@theme {
+  --color-canvas: #010102;
+  --color-chrome: #08090a;
+  --color-surface-1: #0f1011; /* panels, cards */
+  --color-surface-2: #141516; /* hover, tracks */
+  --color-surface-3: #18191a; /* selected, popovers */
+  --color-hairline: #23252a;
+  --color-hairline-strong: #2a2e33;
+
+  --color-ink: #f7f8f8;
+  --color-ink-muted: #d0d6e0;
+  --color-ink-subtle: #8a8f98;
+
+  --color-primary: #5e6ad2; /* the only accent: Approve, active nav, focus ring */
+  --color-primary-hover: #828fff;
+  --color-link: #828fff; /* the lighter step: #5e6ad2 text on a panel is only 4:1 */
+  --color-on-primary: #ffffff;
+  --color-danger: #eb5757;
+
+  /* claim highlights */
+  --color-evidence: rgb(245 158 11 / 0.18);
+  --color-evidence-ink: #fde3a7;
+  --color-fact: rgb(16 185 129 / 0.18);
+  --color-fact-ink: #a7f3d0;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 12px;
+
+  --text-sm: 0.8125rem;
+  --text-sm--line-height: 1.5;
+}
+
+@theme inline {
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains), ui-monospace, Menlo, monospace;
+}
+
+@layer base {
+  :root { color-scheme: dark; }
+  body { @apply bg-canvas text-sm text-ink antialiased; letter-spacing: -0.006em; }
+  :focus-visible { @apply outline-2 outline-offset-1 outline-primary; }
+  h1 { @apply font-semibold; letter-spacing: -0.015em; }
+  h2 { @apply mb-2 text-xs font-medium uppercase text-ink-subtle; letter-spacing: 0.04em; }
+  button, summary { @apply cursor-pointer; }
+  code, pre, kbd, .font-mono { letter-spacing: normal; }
+  table { @apply w-full border-collapse text-left tabular-nums; }
+  th { @apply border-b border-hairline-strong px-2 py-1 text-xs font-medium text-ink-subtle; }
+  td { @apply border-b border-hairline px-2 py-1 align-top text-ink-muted; }
+  tbody tr:hover { @apply bg-surface-1; }
+  kbd { @apply rounded-sm border border-hairline-strong bg-surface-2 px-1 font-mono text-xs text-ink-subtle; }
+}
+
+@layer components {
+  .ext { @apply text-link underline-offset-2 hover:underline; }
+  .btn {
+    @apply inline-flex items-center gap-2 rounded-md border border-hairline-strong bg-surface-1 px-3 py-1 font-medium text-ink-muted transition-colors hover:bg-surface-3 hover:text-ink active:scale-[0.97] disabled:opacity-50;
+  }
+  /* dark text on hover: white on the lighter step is only 2.9:1 */
+  .btn-primary { @apply border-primary bg-primary text-on-primary hover:border-primary-hover hover:bg-primary-hover hover:text-canvas; }
+  .btn-primary kbd { @apply border-current/30 bg-transparent text-current; }
+  .btn-danger { @apply border-danger/50 text-danger hover:bg-danger/10 hover:text-danger; }
+  .field { @apply rounded-md border border-hairline-strong bg-chrome px-3 py-1 text-ink placeholder:text-ink-subtle focus:border-primary; }
+  .pill { @apply inline-flex items-center rounded-full border border-hairline-strong bg-surface-2 px-2 py-0.5 text-xs font-medium text-ink-muted; }
+  .card { @apply rounded-lg border border-hairline bg-surface-1 p-4; }
+  .popover { @apply rounded-lg border border-hairline-strong bg-surface-3 p-3 text-ink-muted; }
+  .code { @apply rounded-md border border-hairline bg-surface-1 p-2 font-mono text-xs whitespace-pre-wrap text-ink-muted wrap-anywhere; }
+}

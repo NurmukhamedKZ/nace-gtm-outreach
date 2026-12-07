@@ -40,7 +40,7 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
 
   return (
     <>
-    <Header />
+    <Header active="/leads" />
     <main className="min-h-0 flex-1 overflow-auto">
     <div className="p-4">
       {/* key: reset the selects when a link changes the filters */}
@@ -51,8 +51,8 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
         <input type="hidden" name="sort" value={asc ? 'asc' : 'desc'} />
         <button className="btn">Filter</button>
         <Link className="btn" href="/leads?status=outbox">Outbox</Link>
-        <Link href="/leads">reset</Link>
-        <span className="ml-auto text-zinc-500">{rows.length} leads</span>
+        <Link className="ext" href="/leads">reset</Link>
+        <span className="ml-auto text-ink-subtle">{rows.length} leads</span>
       </form>
       <div className="overflow-x-auto">
       <table>
@@ -68,7 +68,7 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
         <tbody>
           {rows.map((l) => (
             <tr key={l.id}>
-              <td>{l.login}</td>
+              <td className="font-medium text-ink">{l.login}</td>
               <td>{l.company ?? '—'}</td>
               <td className="font-mono text-xs">{l.repo}</td>
               <td>{l.product ?? '—'}</td>
@@ -76,8 +76,8 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
               <td className="font-mono">{l.score?.toFixed(2) ?? '—'}</td>
               <td className="font-mono">{l.drex_fit?.toFixed(2) ?? '—'}</td>
               <td>
-                {l.status}{!!l.suppressed && <span className="ml-1 text-red-700">· suppressed</span>}
-                {l.status === 'skipped' && <span className="block text-xs text-zinc-500">{whySkipped(l.drex_raw, l.product, l.drex_fit)}</span>}
+                {l.status}{!!l.suppressed && <span className="ml-1 text-danger">· suppressed</span>}
+                {l.status === 'skipped' && <span className="block text-xs text-ink-subtle">{whySkipped(l.drex_raw, l.product, l.drex_fit)}</span>}
               </td>
               <td>{l.human_label === null ? '—' : l.human_label ? 'fit' : 'no fit'}</td>
               <td className="font-mono">${l.cost_usd.toFixed(4)}</td>
@@ -89,7 +89,7 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
                 )}
                 {!l.suppressed && (
                   <details>
-                    <summary>Suppress</summary>
+                    <summary className="text-ink-subtle hover:text-ink">Suppress</summary>
                     <form action={suppressLead}><button className="btn" name="id" value={l.id}>Never contact {l.login}</button></form>
                   </details>
                 )}
@@ -100,7 +100,7 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
         </tbody>
       </table>
       </div>
-      {rows.length === 0 && <p className="p-4 text-zinc-500">No leads match.</p>}
+      {rows.length === 0 && <p className="p-4 text-ink-subtle">No leads match.</p>}
     </div>
     </main>
     </>

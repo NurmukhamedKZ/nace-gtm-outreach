@@ -39,12 +39,12 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<Re
 
   return (
     <>
-    <Header />
+    <Header active="/" />
     <main className="grid min-h-0 flex-1 grid-cols-[15rem_minmax(0,1fr)_minmax(0,1fr)] grid-rows-[minmax(0,1fr)]">
-      <aside className="flex min-h-0 flex-col border-r border-zinc-200">
-        <div className="flex flex-wrap gap-1 border-b border-zinc-200 p-2">
+      <aside className="flex min-h-0 flex-col border-r border-hairline bg-surface-1">
+        <div className="flex flex-wrap gap-1 border-b border-hairline p-2">
           {[...TABS, ...(TABS.includes(tab) ? [] : [tab])].map((t) => (
-            <Link key={t} href={`/?q=${t}`} className={`rounded px-2 py-1 text-xs whitespace-nowrap capitalize ${t === tab ? 'bg-zinc-900 text-white' : 'hover:bg-zinc-100'}`}>
+            <Link key={t} href={`/?q=${t}`} className={`rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap capitalize ${t === tab ? 'bg-surface-3 text-ink' : 'text-ink-subtle hover:bg-surface-2 hover:text-ink'}`}>
               {t} {counts.find((c) => c.status === t)?.n ?? 0}
             </Link>
           ))}
@@ -52,12 +52,12 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<Re
         <ul className="min-h-0 flex-1 overflow-auto">
           {queue.map((l) => (
             <li key={l.id}>
-              <Link href={`/?q=${tab}&lead=${l.id}`} aria-current={l.id === lead?.id} className="block border-b border-zinc-100 px-3 py-2 hover:bg-zinc-50 aria-[current=true]:bg-blue-50">
+              <Link href={`/?q=${tab}&lead=${l.id}`} aria-current={l.id === lead?.id} className="block border-b border-l-2 border-b-hairline border-l-transparent px-3 py-2 hover:bg-surface-2 aria-[current=true]:border-l-ink-muted aria-[current=true]:bg-surface-3">
                 <div className="flex justify-between gap-2">
                   <span className="truncate font-medium">{l.login}</span>
-                  <span className="font-mono text-xs">{l.score?.toFixed(2) ?? '—'}</span>
+                  <span className="font-mono text-xs tabular-nums text-ink-muted">{l.score?.toFixed(2) ?? '—'}</span>
                 </div>
-                <div className="truncate text-xs text-zinc-500">
+                <div className="truncate text-xs text-ink-subtle">
                   {l.product ?? '—'} · {l.repo}
                   {l.human_label !== null && (l.human_label ? ' · ✓ fit' : ' · ✗ no fit')}
                 </div>
@@ -65,7 +65,7 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<Re
             </li>
           ))}
         </ul>
-        <p className="space-x-2 border-t border-zinc-200 p-2 text-xs text-zinc-500">
+        <p className="space-x-2 border-t border-hairline p-2 text-xs text-ink-subtle">
           <span><kbd>j</kbd>/<kbd>k</kbd> move</span>
           <span><kbd>a</kbd> approve</span>
           <span><kbd>e</kbd> edit</span>
@@ -76,7 +76,7 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<Re
       {lead ? (
         <Detail lead={lead} tab={tab} mode={mode} prev={queue[index - 1]?.id ?? null} next={queue[index + 1]?.id ?? (index < 0 ? (queue[0]?.id ?? null) : null)} />
       ) : (
-        <p className="col-span-2 p-8 text-zinc-500">
+        <p className="col-span-2 p-8 text-ink-subtle">
           {tab !== 'drafted'
             ? `No ${tab} leads.`
             : run.finished_at
@@ -117,12 +117,12 @@ async function Detail({ lead, tab, mode, prev, next }: { lead: Lead; tab: string
 
   return (
     <>
-      <section className="min-h-0 space-y-4 overflow-auto border-r border-zinc-200 p-4">
+      <section className="min-h-0 space-y-4 overflow-auto border-r border-hairline p-4">
         <div>
           <h1 className="text-base font-semibold">
             <a className="ext" href={`https://github.com/${lead.repo}`} target="_blank" rel="noreferrer">{lead.repo}</a>
           </h1>
-          <p className="text-zinc-600">{lead.description}{lead.stars !== null && ` · ★ ${lead.stars}`}</p>
+          <p className="text-ink-subtle">{lead.description}{lead.stars !== null && ` · ★ ${lead.stars}`}</p>
           <p className="mt-1">
             {lead.name ?? lead.login} ·{' '}
             <a className="ext" href={`https://github.com/${lead.login}`} target="_blank" rel="noreferrer">@{lead.login}</a>
@@ -130,59 +130,59 @@ async function Detail({ lead, tab, mode, prev, next }: { lead: Lead; tab: string
             {lead.followers !== null && ` · ${lead.followers} followers`}
             {blog && <> · <a className="ext" href={blog} target="_blank" rel="noreferrer">blog</a></>}
           </p>
-          <p>{lead.email ? <><span className="font-mono">{lead.email}</span> <span className="text-zinc-500">(from {lead.email_source ?? 'unknown'})</span></> : <span className="text-zinc-500">no public email</span>}</p>
+          <p>{lead.email ? <><span className="font-mono">{lead.email}</span> <span className="text-ink-subtle">(from {lead.email_source ?? 'unknown'})</span></> : <span className="text-ink-subtle">no public email</span>}</p>
         </div>
 
         <div>
           <h2>Signals</h2>
-          {signals.length === 0 && <p className="text-zinc-500">None.</p>}
+          {signals.length === 0 && <p className="text-ink-subtle">None.</p>}
           {signals.map((s) => (
             <div key={s.id} className="mb-2">
               <p>
-                <span className="rounded bg-zinc-200 px-1 font-mono text-xs">{s.strength}</span> {s.product} · {s.kind}{' '}
+                <span className="rounded-sm border border-hairline-strong bg-surface-2 px-1 font-mono text-xs text-ink-muted">{s.strength}</span> {s.product} · {s.kind}{' '}
                 <a className="ext font-mono text-xs" href={safeUrl(s.url)} target="_blank" rel="noreferrer">{s.repo !== lead.repo && `${s.repo} `}{s.ref}</a>
               </p>
-              {s.snippet && <pre className="max-h-32 overflow-auto rounded bg-zinc-50 p-2 text-xs whitespace-pre-wrap wrap-anywhere">{s.snippet}</pre>}
+              {s.snippet && <pre className="code max-h-32 overflow-auto">{s.snippet}</pre>}
             </div>
           ))}
         </div>
 
         <div>
           <h2>Score {lead.score?.toFixed(2) ?? '—'}</h2>
-          <p className="font-mono text-xs">{Object.entries(score).map(([k, v]) => `${k} ${v}`).join('  ×  ') || 'no breakdown'}</p>
+          <p className="font-mono text-xs tabular-nums text-ink-muted">{Object.entries(score).map(([k, v]) => `${k} ${v}`).join('  ×  ') || 'no breakdown'}</p>
         </div>
 
         <div>
           <h2>
             Drex: {lead.product ?? '—'}
-            {drex.source === 'haiku-fallback' && <span className="ml-2 rounded bg-amber-200 px-1 text-amber-900 normal-case">haiku-fallback</span>}
+            {drex.source === 'haiku-fallback' && <span className="pill ml-2 bg-evidence text-evidence-ink normal-case">haiku-fallback</span>}
           </h2>
           {drex.probabilities.map(([name, p]) => (
             <div key={name} className="flex items-center gap-2 text-xs">
               <span className="w-20">{name}</span>
-              <span className="h-2 flex-1 bg-zinc-100"><span className="block h-2 bg-zinc-600" style={{ width: `${p * 100}%` }} /></span>
-              <span className="w-10 text-right font-mono">{p.toFixed(2)}</span>
+              <span className="h-1 flex-1 rounded-sm bg-surface-3"><span className={`block h-1 rounded-sm ${name === lead.product ? 'bg-primary' : 'bg-ink-subtle'}`} style={{ width: `${p * 100}%` }} /></span>
+              <span className="w-10 text-right font-mono tabular-nums">{p.toFixed(2)}</span>
             </div>
           ))}
           <p className="mt-1">worth_contacting: <span className="font-mono">{drex.worth?.toFixed(2) ?? '—'}</span></p>
           {alt.length > 0 && <p>also fits: {alt.join(', ')}</p>}
           {drex.skipReason && <p>skip reason: {drex.skipReason}</p>}
           {lead.drex_raw && (
-            <details className="text-xs text-zinc-500">
+            <details className="text-xs text-ink-subtle">
               <summary>raw</summary>
-              <pre className="whitespace-pre-wrap wrap-anywhere">{lead.drex_raw}</pre>
+              <pre className="code">{lead.drex_raw}</pre>
             </details>
           )}
         </div>
 
         <div>
           <h2>Evidence</h2>
-          {evidence.length === 0 && <p className="text-zinc-500">None.</p>}
+          {evidence.length === 0 && <p className="text-ink-subtle">None.</p>}
           {evidence.map((e) => (
             <div key={e.id} className="mb-2">
               <a className="ext font-mono text-xs" href={safeUrl(e.url)} target="_blank" rel="noreferrer">{e.file}{e.line ? `:${e.line}` : ''}</a>
-              <pre className="max-h-32 overflow-auto rounded bg-zinc-50 p-2 text-xs whitespace-pre-wrap wrap-anywhere">{e.quote}</pre>
-              <p className="text-zinc-600">{e.why_relevant}</p>
+              <pre className="code max-h-32 overflow-auto">{e.quote}</pre>
+              <p className="text-ink-subtle">{e.why_relevant}</p>
             </div>
           ))}
         </div>

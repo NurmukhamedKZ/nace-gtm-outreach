@@ -25,16 +25,16 @@ export default async function Templates({ searchParams }: { searchParams: Promis
 
   return (
     <>
-    <Header />
+    <Header active="/templates" />
     <main className="min-h-0 flex-1 overflow-auto">
     <div className="grid grid-cols-[16rem_minmax(0,1fr)] gap-4 p-4">
       <aside>
         <ul>
           {templates.map((x) => (
             <li key={x.id}>
-              <Link href={`/templates?id=${x.id}`} aria-current={x.id === t?.id} className={`block rounded px-2 py-1 hover:bg-zinc-100 aria-[current=true]:bg-blue-50 ${x.active ? '' : 'text-zinc-400'}`}>
+              <Link href={`/templates?id=${x.id}`} aria-current={x.id === t?.id} className={`block rounded-md px-2 py-1 hover:bg-surface-2 aria-[current=true]:bg-surface-3 ${x.active ? 'text-ink' : 'text-ink-subtle'}`}>
                 {x.name}
-                <span className="block text-xs text-zinc-500">{x.product} · {x.channel}{!x.active && ' · off'}</span>
+                <span className="block text-xs text-ink-subtle">{x.product} · {x.channel}{!x.active && ' · off'}</span>
               </Link>
             </li>
           ))}
@@ -58,7 +58,7 @@ export default async function Templates({ searchParams }: { searchParams: Promis
           <>
             <form action={toggleTemplate}>
               <button className="btn" name="id" value={t.id}>{t.active ? 'Disable' : 'Enable'}</button>
-              <span className="ml-2 text-zinc-500">{t.active ? 'Used by the pipeline.' : 'Off: the pipeline ignores it.'}</span>
+              <span className="ml-2 text-ink-subtle">{t.active ? 'Used by the pipeline.' : 'Off: the pipeline ignores it.'}</span>
             </form>
             <section>
               <h2>Preview of the saved prompt</h2>
@@ -71,10 +71,10 @@ export default async function Templates({ searchParams }: { searchParams: Promis
                     </select>
                     <button className="btn">Preview</button>
                   </form>
-                  <pre className="rounded bg-zinc-50 p-3 text-xs whitespace-pre-wrap">{preview}</pre>
+                  <pre className="code">{preview}</pre>
                 </>
               ) : (
-                <p className="text-zinc-500">No leads for this product yet.</p>
+                <p className="text-ink-subtle">No leads for this product yet.</p>
               )}
             </section>
           </>

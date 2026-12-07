@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 process.env.DATABASE_URL = 'file:' + join(mkdtempSync(join(tmpdir(), 't2-')), 'test.db')
-const { db, all, transition, isSuppressed, suppress, SENDABLE } = await import('./db.ts')
+const { db, all, transition, isSuppressed, suppress, SENDABLE, send, updateDraft, logClick } = await import('./db.ts')
 
 before(async () => {
   for (const f of ['schema.sql', 'seed.sql']) await db.executeMultiple(readFileSync(new URL('../../db/' + f, import.meta.url), 'utf8'))
@@ -47,4 +47,49 @@ test('suppression matches login, email and domain case-insensitively', async () 
   assert.equal(await isSuppressed('other', 'DEMO1@example.com'), true)
   await db.execute("INSERT INTO suppression VALUES ('corp.io','domain',NULL)")
   assert.equal(await isSuppressed('other', 'x@Corp.io'), true)
+})
+
+// fresh approved lead for each of the action-level tests
+const addLead = async (id: number, login: string, status = 'approved') =>
+  db.batch([
+    { sql: 'INSERT INTO people (login,email) VALUES (?,?)', args: [login, `${login}@x.dev`] },
+    { sql: "INSERT INTO leads (id,token,login,repo,status) VALUES (?,?,?,'o/r',?)", args: [id, `tk${id}`, login, status] },
+    { sql: "INSERT INTO drafts (id,lead_id,channel,subject,body) VALUES (?,?,'email','s','b')", args: [id, id] },
+  ])
+const setLive = (live: boolean) => db.execute({ sql: "UPDATE settings SET value=? WHERE key='mode'", args: [live ? 'live' : 'dry-run'] })
+
+test('send: mode decides what is recorded; stale mode and suppression block it', async () => {
+  await addLead(10, 'ten')
+  assert.equal(await send(10, 'live'), false) // page showed live, setting says dry-run
+  assert.equal(await send(10, 'dry-run'), true)
+  assert.equal((await lead(10)).contacted_at, null)
+  assert.equal((await events(10, 'sent'))[0].meta, '{"dry_run":true}')
+  await setLive(true)
+  await addLead(11, 'eleven')
+  await suppress('eleven', null)
+  assert.equal(await send(11, 'live'), false)
+  assert.equal((await lead(11)).status, 'approved')
+  assert.equal(await send(10, 'live'), true)
+  assert.ok((await lead(10)).contacted_at)
+  await setLive(false)
+})
+
+test('updateDraft: marks edited, logs the event, refuses closed leads', async () => {
+  await addLead(12, 'twelve', 'drafted')
+  assert.equal(await updateDraft(12, ' new subject ', 'l1\r\nl2'), true)
+  assert.deepEqual((await all('SELECT subject,body,edited FROM drafts WHERE id=12'))[0], { subject: 'new subject', body: 'l1\nl2', edited: 1 })
+  assert.equal((await events(12, 'edited')).length, 1)
+  await assert.rejects(updateDraft(12, 's', '  '))
+  await addLead(13, 'thirteen', 'rejected')
+  assert.equal(await updateDraft(13, 's', 'changed'), false)
+  assert.equal((await all<{ body: string }>('SELECT body FROM drafts WHERE id=13'))[0].body, 'b')
+  assert.equal((await all<{ updated_at: string | null }>('SELECT updated_at FROM leads WHERE id=13'))[0].updated_at, null)
+})
+
+test('logClick: records known tokens only, truncates the user agent', async () => {
+  await addLead(14, 'fourteen')
+  await logClick('tk14', 'u'.repeat(500))
+  await logClick('unknown', 'x')
+  assert.equal((await events(14, 'click'))[0].meta?.length, JSON.stringify({ ua: 'u'.repeat(200) }).length)
+  assert.equal((await all<{ n: number }>("SELECT count(*) n FROM events WHERE type='click'"))[0].n, 1)
 })

@@ -25,6 +25,7 @@ export function DraftPane({ lead, draft, claims, mode, suppressed, tab, prev, ne
   const [editing, setEditing] = useState(false)
   const [rejecting, setRejecting] = useState(false)
   const [copied, setCopied] = useState(false)
+  const [error, setError] = useState('')
   const [subject, setSubject] = useState('')
   const [body, setBody] = useState('')
 
@@ -38,11 +39,17 @@ export function DraftPane({ lead, draft, claims, mode, suppressed, tab, prev, ne
     setSubject(draft!.subject)
     setBody(draft!.body)
     setRejecting(false)
+    setError('')
     setEditing(true)
   }
+  // keep the editor (and the typed text) open unless the save really happened
   const save = () => body.trim() && run(async () => {
-    await saveDraft(draft!.id, subject, body)
-    setEditing(false)
+    try {
+      if (await saveDraft(draft!.id, subject, body)) setEditing(false)
+      else setError('Not saved: this lead is no longer drafted or approved. Copy your text.')
+    } catch {
+      setError('Not saved: the server did not accept it. Try again.')
+    }
   })
 
   const onKey = useEffectEvent((e: KeyboardEvent) => {
@@ -52,11 +59,11 @@ export function DraftPane({ lead, draft, claims, mode, suppressed, tab, prev, ne
       setRejecting(false)
       return
     }
-    if (e.target instanceof HTMLElement && e.target.matches('input, textarea, select')) return
+    if (editing || (e.target instanceof HTMLElement && e.target.matches('input, textarea, select'))) return
     // e.code, not e.key: shortcuts keep working on a non-Latin keyboard layout
     if (e.code === 'KeyJ') go(next)
     else if (e.code === 'KeyK') go(prev)
-    else if (e.repeat || editing) return
+    else if (e.repeat) return
     else if (e.code === 'KeyA' && canApprove) run(() => approve(lead.id, tab, next))
     else if (e.code === 'KeyE' && canChange) edit()
     else if (e.code === 'KeyR' && canChange) setRejecting((v) => !v)
@@ -97,6 +104,7 @@ export function DraftPane({ lead, draft, claims, mode, suppressed, tab, prev, ne
           <textarea aria-label="Body" autoFocus rows={16} className="field w-full" value={body} onChange={(e) => setBody(e.target.value)} />
           <button className="btn" disabled={pending || !body.trim()}>Save <kbd>⌘↵</kbd></button>{' '}
           <button className="btn" type="button" onClick={() => setEditing(false)}>Cancel <kbd>Esc</kbd></button>
+          {error && <p role="alert" className="text-red-700">{error}</p>}
         </form>
       ) : (
         <article>

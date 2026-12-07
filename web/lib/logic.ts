@@ -29,14 +29,20 @@ export function segments(body: string, claims: Claim[]) {
   return { segs, missing: ranges.flatMap((r, n) => (r ? [] : [n])) }
 }
 
-/** Pipeline decision (not skipped = fit) against the human label. 'new' has no decision yet. */
-export function confusion(rows: { status: string; human_label: number | null }[]) {
-  const c = { tp: 0, fp: 0, fn: 0, tn: 0, n: 0 }
+type Labeled = { status: string; human_label: number | null; product: string | null; drex_fit: number | null }
+
+/**
+ * Drex decision against the human label. Fit is the pipeline's own rule (product not 'none', drex_fit >= 0.35),
+ * not the status: a fit lead can be skipped just because there is no way to reach it (`unreachable`).
+ */
+export function confusion(rows: Labeled[]) {
+  const c = { tp: 0, fp: 0, fn: 0, tn: 0, n: 0, unreachable: 0 }
   for (const r of rows) {
-    if (r.human_label === null || r.status === 'new') continue
-    const fit = r.status !== 'skipped'
+    if (r.human_label === null || r.product === null || r.drex_fit === null) continue // not labeled or not scored
+    const fit = r.product !== 'none' && r.drex_fit >= 0.35
     c[fit ? (r.human_label ? 'tp' : 'fp') : r.human_label ? 'fn' : 'tn']++
     c.n++
+    if (fit && r.status === 'skipped') c.unreachable++
   }
   return c
 }
@@ -63,3 +69,29 @@ export const REJECT_REASONS = ['wrong_product', 'not_relevant', 'bad_tone', 'fac
 export const PRODUCTS = ['*', 'drex', 'router', 'browser', 'docs', 'search', 'finance', 'drex_open', 'mcp']
 export const CHANNELS = ['email', 'github']
 export const STATUSES = ['new', 'skipped', 'drafted', 'approved', 'rejected', 'sent', 'replied']
+
+/** JSON column that should hold an array; the pipeline writes it, so don't trust the shape. */
+export function parseList<T>(s: unknown): T[] {
+  const v = parseJson<unknown>(s, [])
+  return Array.isArray(v) ? (v.filter(Boolean) as T[]) : []
+}
+
+type DrexAnswers = {
+  product?: { probabilities?: Record<string, unknown> }
+  worth_contacting?: { noul?: unknown; p_true?: unknown }
+}
+
+/** Reads the API shape ({answers:{…, worth_contacting:{noul}}}) and the flat one in db/seed.sql (p_true). */
+export function parseDrex(s: unknown) {
+  const raw = parseJson<DrexAnswers & { answers?: DrexAnswers; source?: string; skip_reason?: string }>(s, {})
+  const a = raw.answers ?? raw
+  const worth = a.worth_contacting?.noul ?? a.worth_contacting?.p_true
+  return {
+    source: raw.source,
+    skipReason: raw.skip_reason,
+    worth: typeof worth === 'number' ? worth : undefined,
+    probabilities: Object.entries(a.product?.probabilities ?? {})
+      .filter((e): e is [string, number] => typeof e[1] === 'number')
+      .sort((x, y) => y[1] - x[1]),
+  }
+}

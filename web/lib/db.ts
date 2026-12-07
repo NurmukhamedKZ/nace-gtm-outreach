@@ -3,6 +3,7 @@ import { createClient, type InValue } from '@libsql/client'
 export const db = createClient({
   url: process.env.DATABASE_URL || 'file:../local.db',
   authToken: process.env.DATABASE_AUTH_TOKEN,
+  timeout: 5000, // local file only: wait while the pipeline holds the write lock
 })
 
 export async function all<T>(sql: string, args: InValue[] = []): Promise<T[]> {
@@ -67,4 +68,42 @@ export async function suppress(login: string, email: string | null) {
     args: [value.toLowerCase(), kind],
   })
   await db.batch([add(login, 'login'), ...(email ? [add(email, 'email')] : [])], 'write')
+}
+
+/** "Mark sent". `shownMode` is what the button said: a mode changed elsewhere must not turn into a real send. */
+export async function send(id: number, shownMode: Mode) {
+  const mode = await getMode()
+  if (mode !== shownMode) return false
+  const [lead] = await all<{ login: string; email: string | null }>(
+    'SELECT l.login, p.email FROM leads l LEFT JOIN people p USING (login) WHERE l.id=?',
+    [id],
+  )
+  if (!lead || (await isSuppressed(lead.login, lead.email))) return false
+  return transition(id, SENDABLE[mode], 'sent', 'sent', mode === 'live' ? { contacted: true } : { meta: { dry_run: true } })
+}
+
+/** Returns false when the lead is no longer open for edits. */
+export async function updateDraft(draftId: number, subject: string, body: string) {
+  // textareas may send CRLF; claim quotes are matched against LF text
+  const text = body.replace(/\r\n/g, '\n')
+  if (!text.trim()) throw new Error('Empty body')
+  const now = new Date().toISOString()
+  const open = "id=? AND lead_id IN (SELECT id FROM leads WHERE status IN ('drafted','approved'))"
+  const [inserted] = await db.batch(
+    [
+      { sql: `INSERT INTO events (lead_id,type,at) SELECT lead_id,'edited',? FROM drafts WHERE ${open}`, args: [now, draftId] },
+      { sql: `UPDATE leads SET updated_at=? WHERE id=(SELECT lead_id FROM drafts WHERE ${open})`, args: [now, draftId] },
+      { sql: `UPDATE drafts SET subject=CASE WHEN channel='email' THEN ? END, body=?, edited=1 WHERE ${open}`, args: [subject.trim(), text, draftId] },
+    ],
+    'write',
+  )
+  return inserted.rowsAffected > 0
+}
+
+// ponytail: mail scanners that GET the link count as clicks; filter by user-agent if the numbers look off
+export async function logClick(token: string, userAgent: string) {
+  await db.execute({
+    sql: "INSERT INTO events (lead_id,type,at,meta) SELECT id,'click',?,? FROM leads WHERE token=?",
+    args: [new Date().toISOString(), JSON.stringify({ ua: userAgent.slice(0, 200) }), token],
+  })
 }

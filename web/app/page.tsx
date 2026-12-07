@@ -2,8 +2,9 @@ import Link from 'next/link'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { all, getMode, isSuppressed } from '@/lib/db'
-import { nextRunAt, parseClaims, parseFacts, parseJson, safeUrl, STATUSES } from '@/lib/logic'
+import { nextRunAt, parseClaims, parseDrex, parseFacts, parseJson, parseList, safeUrl, STATUSES } from '@/lib/logic'
 import { DraftPane } from './draft-pane'
+import { Header } from './header'
 
 type Lead = {
   id: number; login: string; repo: string; product: string | null; alt_products: string | null; channel: string | null
@@ -15,13 +16,6 @@ type Lead = {
 type Signal = { id: number; product: string; strength: string; kind: string; ref: string; url: string | null; snippet: string | null; repo: string }
 type Draft = { id: number; channel: string; subject: string | null; body: string; target_url: string | null; evidence: string | null; claims: string | null; edited: number; model: string | null }
 type Evidence = { id: string; file?: string; line?: number; quote?: string; url?: string; why_relevant?: string }
-// shape per db/seed.sql; anything else is still visible under "raw"
-type Drex = {
-  source?: string; skip_reason?: string
-  product?: { choice?: string; probabilities?: Record<string, number> }
-  worth_contacting?: { p_true?: number }
-}
-
 const SELECT = `SELECT l.*, p.name, p.email, p.email_source, p.company, p.followers, p.blog, r.description, r.stars
   FROM leads l LEFT JOIN people p USING (login) LEFT JOIN repos r ON r.full_name = l.repo`
 const TABS = ['drafted', 'approved', 'skipped']
@@ -43,7 +37,9 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<Re
   const index = queue.findIndex((l) => l.id === lead?.id)
 
   return (
-    <div className="grid h-full grid-cols-[15rem_minmax(0,1fr)_minmax(0,1fr)]">
+    <>
+    <Header />
+    <main className="grid min-h-0 flex-1 grid-cols-[15rem_minmax(0,1fr)_minmax(0,1fr)] grid-rows-[minmax(0,1fr)]">
       <aside className="flex min-h-0 flex-col border-r border-zinc-200">
         <div className="flex flex-wrap gap-1 border-b border-zinc-200 p-2">
           {[...TABS, ...(TABS.includes(tab) ? [] : [tab])].map((t) => (
@@ -83,19 +79,21 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<Re
           {tab === 'drafted' ? `Queue is empty — next pipeline run at ${nextRunAt()}.` : `No ${tab} leads.`}
         </p>
       )}
-    </div>
+    </main>
+    </>
   )
 }
 
 async function Detail({ lead, tab, mode, prev, next }: { lead: Lead; tab: string; mode: 'dry-run' | 'live'; prev: number | null; next: number | null }) {
   const [signals, drafts, facts, suppressed] = await Promise.all([
     all<Signal>("SELECT * FROM signals WHERE login=? ORDER BY CASE strength WHEN 'S' THEN 0 WHEN 'M' THEN 1 ELSE 2 END, updated_at DESC", [lead.login]),
+    // ponytail: shows one draft (the lead's channel); add a switcher if the pipeline writes both
     all<Draft>('SELECT * FROM drafts WHERE lead_id=? ORDER BY (channel IS ?) DESC, id DESC LIMIT 1', [lead.id, lead.channel]),
     loadFacts(),
     isSuppressed(lead.login, lead.email),
   ])
   const draft = drafts[0]
-  const evidence = parseJson<Evidence[]>(draft?.evidence, []).filter(Boolean)
+  const evidence = parseList<Evidence>(draft?.evidence)
   const claims = parseClaims(draft?.claims).map((c) => {
     const [kind, key] = [c.source.slice(0, c.source.indexOf(':')), c.source.slice(c.source.indexOf(':') + 1)]
     const e = kind === 'evidence' ? evidence.find((x) => x.id === key) : undefined
@@ -106,10 +104,11 @@ async function Detail({ lead, tab, mode, prev, next }: { lead: Lead; tab: string
       url: safeUrl(e?.url),
     }
   })
-  const drex = parseJson<Drex>(lead.drex_raw, {})
+  const drex = parseDrex(lead.drex_raw)
   const score = parseJson<Record<string, number>>(lead.score_breakdown, {})
-  const alt = parseJson<string[]>(lead.alt_products, [])
-  const probabilities = Object.entries(drex.product?.probabilities ?? {}).sort((a, b) => b[1] - a[1])
+  const alt = parseList<string>(lead.alt_products)
+  // GitHub profiles often store the blog without a scheme
+  const blog = safeUrl(lead.blog && !lead.blog.includes('://') ? `https://${lead.blog}` : lead.blog)
 
   return (
     <>
@@ -124,7 +123,7 @@ async function Detail({ lead, tab, mode, prev, next }: { lead: Lead; tab: string
             <a className="ext" href={`https://github.com/${lead.login}`} target="_blank" rel="noreferrer">@{lead.login}</a>
             {lead.company && ` · ${lead.company}`}
             {lead.followers !== null && ` · ${lead.followers} followers`}
-            {safeUrl(lead.blog) && <> · <a className="ext" href={safeUrl(lead.blog)} target="_blank" rel="noreferrer">blog</a></>}
+            {blog && <> · <a className="ext" href={blog} target="_blank" rel="noreferrer">blog</a></>}
           </p>
           <p>{lead.email ? <><span className="font-mono">{lead.email}</span> <span className="text-zinc-500">(from {lead.email_source ?? 'unknown'})</span></> : <span className="text-zinc-500">no public email</span>}</p>
         </div>
@@ -153,16 +152,16 @@ async function Detail({ lead, tab, mode, prev, next }: { lead: Lead; tab: string
             Drex: {lead.product ?? '—'}
             {drex.source === 'haiku-fallback' && <span className="ml-2 rounded bg-amber-200 px-1 text-amber-900 normal-case">haiku-fallback</span>}
           </h2>
-          {probabilities.map(([name, p]) => (
+          {drex.probabilities.map(([name, p]) => (
             <div key={name} className="flex items-center gap-2 text-xs">
               <span className="w-20">{name}</span>
               <span className="h-2 flex-1 bg-zinc-100"><span className="block h-2 bg-zinc-600" style={{ width: `${p * 100}%` }} /></span>
               <span className="w-10 text-right font-mono">{p.toFixed(2)}</span>
             </div>
           ))}
-          <p className="mt-1">worth_contacting: <span className="font-mono">{drex.worth_contacting?.p_true?.toFixed(2) ?? '—'}</span></p>
+          <p className="mt-1">worth_contacting: <span className="font-mono">{drex.worth?.toFixed(2) ?? '—'}</span></p>
           {alt.length > 0 && <p>also fits: {alt.join(', ')}</p>}
-          {drex.skip_reason && <p>skip reason: {drex.skip_reason}</p>}
+          {drex.skipReason && <p>skip reason: {drex.skipReason}</p>}
           {lead.drex_raw && (
             <details className="text-xs text-zinc-500">
               <summary>raw</summary>

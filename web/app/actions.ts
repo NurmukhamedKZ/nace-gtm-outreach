@@ -4,7 +4,7 @@ import { refresh } from 'next/cache'
 import { headers } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { authorized } from '@/lib/auth'
-import { all, db, getMode, isSuppressed, SENDABLE, suppress, transition, type Mode } from '@/lib/db'
+import { all, db, send, suppress, transition, updateDraft, type Mode } from '@/lib/db'
 import { CHANNELS, PRODUCTS, REJECT_REASONS } from '@/lib/logic'
 
 // Server actions are plain POST endpoints: check auth here too, not only in proxy.ts.
@@ -35,39 +35,15 @@ export async function reject(id: number, reason: string, tab: string, next: numb
 
 export async function markSent(id: number, shownMode: Mode, tab: string, next: number | null) {
   await guard()
-  const mode = await getMode()
-  if (mode !== shownMode) return refresh() // mode changed in another tab: show the right buttons first
-  const [lead] = await all<{ login: string; email: string | null }>(
-    'SELECT l.login, p.email FROM leads l LEFT JOIN people p USING (login) WHERE l.id=?',
-    [Number(id)],
-  )
-  if (!lead || (await isSuppressed(lead.login, lead.email))) return refresh()
-  await transition(Number(id), SENDABLE[mode], 'sent', 'sent', mode === 'live' ? { contacted: true } : { meta: { dry_run: true } })
+  if (!(await send(Number(id), shownMode))) return refresh() // mode changed or suppressed: show the current state
   advance(tab, next)
 }
 
 export async function saveDraft(draftId: number, subject: string, body: string) {
   await guard()
-  // textareas may send CRLF; claim quotes are matched against LF text
-  const [s, b] = [String(subject).trim(), String(body).replace(/\r\n/g, '\n')]
-  if (!b.trim()) throw new Error('Empty body')
-  const open = "id=? AND lead_id IN (SELECT id FROM leads WHERE status IN ('drafted','approved'))"
-  const lead = '(SELECT lead_id FROM drafts WHERE id=?)'
-  await db.batch(
-    [
-      {
-        sql: `INSERT INTO events (lead_id,type,at) SELECT lead_id,'edited',? FROM drafts WHERE ${open}`,
-        args: [now(), Number(draftId)],
-      },
-      { sql: `UPDATE leads SET updated_at=? WHERE id=${lead}`, args: [now(), Number(draftId)] },
-      {
-        sql: `UPDATE drafts SET subject=CASE WHEN channel='email' THEN ? END, body=?, edited=1 WHERE ${open}`,
-        args: [s, b, Number(draftId)],
-      },
-    ],
-    'write',
-  )
+  const saved = await updateDraft(Number(draftId), String(subject), String(body))
   refresh()
+  return saved
 }
 
 /** Pressing the same label again clears it. */
@@ -90,7 +66,8 @@ export async function setMode(form: FormData) {
 
 export async function markReplied(form: FormData) {
   await guard()
-  await transition(Number(form.get('id')), "status='sent'", 'replied', 'reply')
+  // only someone actually contacted can reply; a dry-run send stays available for a live one
+  await transition(Number(form.get('id')), "status='sent' AND contacted_at IS NOT NULL", 'replied', 'reply')
   refresh()
 }
 

@@ -1,5 +1,6 @@
 import { all } from '@/lib/db'
 import { confusion, parseJson, pct } from '@/lib/logic'
+import { Header } from '../header'
 
 const MANUAL_MIN = 15 // minutes an SDR spends researching and writing to one lead
 
@@ -34,7 +35,7 @@ export default async function Insights() {
       ${distinct('click')} click,
       ${distinct('reply')} reply,
       (SELECT count(DISTINCT lead_id) FROM drafts WHERE edited=1) edited`),
-    all<{ status: string; human_label: number | null }>('SELECT status, human_label FROM leads WHERE human_label IS NOT NULL'),
+    all<Parameters<typeof confusion>[0][number]>('SELECT status, human_label, product, drex_fit FROM leads WHERE human_label IS NOT NULL'),
     all<{ reject_reason: string; n: number }>("SELECT coalesce(reject_reason,'other') reject_reason, count(*) n FROM leads WHERE status='rejected' GROUP BY 1 ORDER BY n DESC"),
     all<{ cost: number | null; latency: number | null; n: number }>('SELECT sum(cost_usd) cost, sum(latency_ms) latency, count(*) n FROM leads'),
     all<{ product: string; leads: number; skipped: number; drafted: number; approved: number; sent: number; reply: number; score: number | null; cost: number }>(
@@ -57,6 +58,9 @@ export default async function Insights() {
   const avgSec = cost.n ? (cost.latency ?? 0) / cost.n / 1000 : 0
 
   return (
+    <>
+    <Header />
+    <main className="min-h-0 flex-1 overflow-auto">
     <div className="max-w-5xl space-y-6 p-4">
       <section>
         <h2>Funnel (share of previous step)</h2>
@@ -84,14 +88,17 @@ export default async function Insights() {
 
       <section className="grid grid-cols-2 gap-6">
         <div>
-          <h2>Labels vs pipeline ({c.n} labeled)</h2>
+          <h2>Labels vs Drex decision ({c.n} labeled)</h2>
           <table>
             <thead><tr><th /><th>human: fit</th><th>human: no fit</th></tr></thead>
             <tbody>
-              <tr><td>pipeline: kept</td><td className="font-mono">TP {c.tp}</td><td className="font-mono">FP {c.fp}</td></tr>
-              <tr><td>pipeline: skipped</td><td className="font-mono">FN {c.fn}</td><td className="font-mono">TN {c.tn}</td></tr>
+              <tr><td>Drex: fit</td><td className="font-mono">TP {c.tp}</td><td className="font-mono">FP {c.fp}</td></tr>
+              <tr><td>Drex: no fit</td><td className="font-mono">FN {c.fn}</td><td className="font-mono">TN {c.tn}</td></tr>
             </tbody>
           </table>
+          <p className="mt-1 text-xs text-zinc-500">
+            Fit = product is not “none” and drex_fit ≥ 0.35, including {c.unreachable} skipped for reachability.
+          </p>
         </div>
         <div>
           <h2>Reject reasons</h2>
@@ -157,5 +164,7 @@ export default async function Insights() {
         </table>
       </section>
     </div>
+    </main>
+    </>
   )
 }

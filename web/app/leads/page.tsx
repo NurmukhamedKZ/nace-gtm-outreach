@@ -2,10 +2,11 @@ import Link from 'next/link'
 import { all } from '@/lib/db'
 import { CHANNELS, PRODUCTS, STATUSES } from '@/lib/logic'
 import { markReplied, suppressLead } from '../actions'
+import { Header } from '../header'
 
 type Row = {
   id: number; login: string; company: string | null; repo: string; product: string | null; channel: string | null
-  score: number | null; drex_fit: number | null; status: string; human_label: number | null; cost_usd: number; suppressed: number
+  score: number | null; drex_fit: number | null; status: string; contacted_at: string | null; human_label: number | null; cost_usd: number; suppressed: number
 }
 
 export default async function Leads({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
@@ -38,6 +39,9 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
   )
 
   return (
+    <>
+    <Header />
+    <main className="min-h-0 flex-1 overflow-auto">
     <div className="p-4">
       {/* key: reset the selects when a link changes the filters */}
       <form key={`${product}|${status}|${channel}`} className="mb-3 flex items-center gap-2">
@@ -75,7 +79,7 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
               <td className="font-mono">${l.cost_usd.toFixed(4)}</td>
               <td className="flex gap-2 whitespace-nowrap">
                 <Link className="ext" href={`/?lead=${l.id}`}>Open</Link>
-                {l.status === 'sent' && (
+                {l.status === 'sent' && l.contacted_at && (
                   <form action={markReplied}><button className="ext" name="id" value={l.id}>Mark replied</button></form>
                 )}
                 {!l.suppressed && (
@@ -91,5 +95,7 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
       </table>
       {rows.length === 0 && <p className="p-4 text-zinc-500">No leads match.</p>}
     </div>
+    </main>
+    </>
   )
 }

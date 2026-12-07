@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { authorized, isPublic } from './auth.ts'
-import { confusion, gmailUrl, nextRunAt, parseClaims, parseFacts, pct, safeUrl, segments } from './logic.ts'
+import { confusion, gmailUrl, nextRunAt, parseClaims, parseDrex, parseFacts, parseList, pct, safeUrl, segments } from './logic.ts'
 
 test('segments: highlights claims, handles overlap and missing quotes', () => {
   const claims = [
@@ -26,18 +26,20 @@ test('parseClaims: bad JSON and bad shapes do not throw', () => {
   assert.deepEqual(parseClaims('[null,{"quote":1},{"quote":"q","source":"fact:x"}]'), [{ quote: 'q', source: 'fact:x' }])
 })
 
-test('confusion: precision and agreement from labels, status new ignored', () => {
+test('confusion: Drex decision (not none, fit >= 0.35) against labels, whatever the status', () => {
+  const row = (human_label: number | null, product: string | null, drex_fit: number | null, status = 'drafted') => ({ human_label, product, drex_fit, status })
   const c = confusion([
-    { status: 'drafted', human_label: 1 },
-    { status: 'sent', human_label: 1 },
-    { status: 'rejected', human_label: 0 },
-    { status: 'skipped', human_label: 1 },
-    { status: 'skipped', human_label: 0 },
-    { status: 'new', human_label: 1 },
-    { status: 'drafted', human_label: null },
+    row(1, 'router', 0.78),
+    row(1, 'docs', 0.35, 'sent'), // threshold is inclusive
+    row(0, 'drex', 0.5, 'rejected'),
+    row(1, 'router', 0.9, 'skipped'), // Drex fit, skipped only for reachability
+    row(1, 'drex', 0.34, 'skipped'),
+    row(0, 'none', 0.9, 'skipped'),
+    row(1, null, null, 'new'), // not scored yet
+    row(null, 'router', 0.9),
   ])
-  assert.deepEqual(c, { tp: 2, fp: 1, fn: 1, tn: 1, n: 5 })
-  assert.equal(pct(c.tp, c.tp + c.fp), '67%')
+  assert.deepEqual(c, { tp: 3, fp: 1, fn: 1, tn: 1, n: 6, unreachable: 1 })
+  assert.equal(pct(c.tp, c.tp + c.fp), '75%')
   assert.equal(pct(0, 0), '—')
 })
 
@@ -81,4 +83,19 @@ test('only GET/HEAD /r/<token> is public', () => {
   assert.equal(isPublic('POST', '/r/x'), false)
   assert.equal(isPublic('GET', '/r/x/y'), false)
   assert.equal(isPublic('GET', '/leads'), false)
+})
+
+test('parseList: valid JSON of the wrong shape does not crash the page', () => {
+  assert.deepEqual(parseList('{"id":"e1"}'), [])
+  assert.deepEqual(parseList('"drex"'), [])
+  assert.deepEqual(parseList(null), [])
+  assert.deepEqual(parseList('[null,"drex"]'), ['drex'])
+})
+
+test('parseDrex: real API shape, seed shape and junk', () => {
+  const real = '{"source":"haiku-fallback","answers":{"product":{"choice":"router","probabilities":{"none":0.1,"router":0.9}},"worth_contacting":{"noul":0.8}}}'
+  assert.deepEqual(parseDrex(real), { source: 'haiku-fallback', skipReason: undefined, worth: 0.8, probabilities: [['router', 0.9], ['none', 0.1]] })
+  const seed = '{"skip_reason":"no email","product":{"probabilities":{"docs":0.7,"x":"?"}},"worth_contacting":{"p_true":0.5}}'
+  assert.deepEqual(parseDrex(seed), { source: undefined, skipReason: 'no email', worth: 0.5, probabilities: [['docs', 0.7]] })
+  assert.deepEqual(parseDrex('"x"'), { source: undefined, skipReason: undefined, worth: undefined, probabilities: [] })
 })

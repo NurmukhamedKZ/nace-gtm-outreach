@@ -2,19 +2,21 @@ import Link from 'next/link'
 import { all } from '@/lib/db'
 import { CHANNELS, PRODUCTS } from '@/lib/logic'
 import { saveTemplate, toggleTemplate } from '../actions'
+import { Header } from '../header'
 
 type Template = { id: number; product: string; channel: string; name: string; prompt: string; active: number }
 type Lead = { id: number; login: string; repo: string; product: string; token: string }
 
 export default async function Templates({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const sp = await searchParams
-  const [templates, leads] = await Promise.all([
-    all<Template>('SELECT * FROM templates ORDER BY product, channel, id'),
-    all<Lead>("SELECT id, login, repo, product, token FROM leads WHERE product IS NOT NULL AND product<>'none' ORDER BY score DESC LIMIT 100"),
-  ])
+  const templates = await all<Template>('SELECT * FROM templates ORDER BY product, channel, id')
   const isNew = sp.id === 'new'
   const t = isNew ? undefined : (templates.find((x) => x.id === Number(sp.id)) ?? templates[0])
-  const matching = leads.filter((l) => !t || t.product === '*' || t.product === l.product)
+  const matching = await all<Lead>(
+    `SELECT id, login, repo, product, token FROM leads
+     WHERE product IS NOT NULL AND product<>'none' AND ? IN ('*', product) ORDER BY score DESC LIMIT 100`,
+    [t?.product ?? '*'],
+  )
   const lead = matching.find((l) => l.id === Number(sp.lead)) ?? matching[0]
   // same substitution as the pipeline: {product} and {link}
   const base = (process.env.PUBLIC_BASE_URL || 'http://localhost:3000').replace(/\/$/, '')
@@ -22,6 +24,9 @@ export default async function Templates({ searchParams }: { searchParams: Promis
   const options = (list: string[]) => list.map((o) => <option key={o} value={o}>{o}</option>)
 
   return (
+    <>
+    <Header />
+    <main className="min-h-0 flex-1 overflow-auto">
     <div className="grid grid-cols-[16rem_minmax(0,1fr)] gap-4 p-4">
       <aside>
         <ul>
@@ -76,5 +81,7 @@ export default async function Templates({ searchParams }: { searchParams: Promis
         )}
       </div>
     </div>
+    </main>
+    </>
   )
 }

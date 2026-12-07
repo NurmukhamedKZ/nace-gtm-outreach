@@ -12,6 +12,7 @@ import re
 from pathlib import Path
 
 import db
+import metrics
 import run
 
 BASELINE = """Subject: Try Nace Drex
@@ -32,9 +33,10 @@ def export(conn, n, folder):
         raise SystemExit(f"{key_path} exists: move the previous evaluation away first")
     drafts = conn.execute(
         "SELECT d.model, d.subject, d.body, l.token, l.login, p.name FROM drafts d JOIN leads l ON l.id=d.lead_id"
-        " LEFT JOIN people p ON p.login=l.login WHERE d.channel='email' AND d.edited=0 ORDER BY d.id").fetchall()
+        " LEFT JOIN people p ON p.login=l.login WHERE d.channel='email' AND d.edited=0 AND d.created_at>=?"
+        " ORDER BY d.id", (metrics.AB_SINCE,)).fetchall()  # same drafts as the A/B table
     if not drafts or n < 1:
-        raise SystemExit("nothing to export: N must be positive and there must be unedited email drafts")
+        raise SystemExit(f"nothing to export: N must be positive and there must be unedited email drafts since {metrics.AB_SINCE}")
     by_model = {}
     for d in drafts:
         by_model.setdefault(d["model"] or "unknown", []).append(d)

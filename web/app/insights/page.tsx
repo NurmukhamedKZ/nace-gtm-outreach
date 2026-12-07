@@ -1,6 +1,6 @@
 import Link from 'next/link'
 import { all, lastRun } from '@/lib/db'
-import { ago, confusion, parseJson, pct } from '@/lib/logic'
+import { AB_SINCE, ago, confusion, parseJson, pct } from '@/lib/logic'
 import { Header } from '../header'
 
 const MANUAL_MIN = 15 // minutes an SDR spends researching and writing to one lead
@@ -54,7 +54,7 @@ export default async function Insights() {
     all<{ model: string; drafted: number; cost: number; approved: number; rejected: number; edited: number }>(
       `SELECT coalesce(d.model,'—') model, count(*) drafted, avg(d.cost_usd) cost, sum(${HAS('approved')}) approved,
          sum(l.status='rejected') rejected, sum(d.edited) edited
-       FROM drafts d JOIN leads l ON l.id=d.lead_id GROUP BY 1 ORDER BY 1`),
+       FROM drafts d JOIN leads l ON l.id=d.lead_id WHERE d.created_at>=? GROUP BY 1 ORDER BY 1`, [AB_SINCE]),
     lastRun(),
   ])
 
@@ -142,7 +142,7 @@ export default async function Insights() {
 
       <section>
         <h2>Draft model A/B</h2>
-        {models.length === 0 && <p className="text-ink-subtle">No drafts yet.</p>}
+        {models.length === 0 && <p className="text-ink-subtle">No drafts since then yet.</p>}
         <table>
           <thead><tr><th>model</th><th>drafts</th><th>generation cost per draft</th><th>approved</th><th>rejected</th><th>edited</th></tr></thead>
           <tbody>
@@ -154,6 +154,9 @@ export default async function Insights() {
             ))}
           </tbody>
         </table>
+        <p className="mt-1 text-xs text-ink-subtle">
+          Since {AB_SINCE.slice(0, 16).replace('T', ' ')} UTC (before that Haiku failed on the token limit).
+        </p>
       </section>
 
       <section>

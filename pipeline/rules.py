@@ -2,6 +2,7 @@
 import json
 import math
 import re
+import traceback
 from datetime import datetime, timedelta, timezone
 from itertools import zip_longest
 from pathlib import Path
@@ -33,6 +34,15 @@ def iso(moment):
 
 def age_days(stamp, now):
     return (now - datetime.fromisoformat(stamp)).total_seconds() / 86400
+
+
+def describe(error):
+    """An error for the logs, which are public: type, HTTP status and place, never the message
+    (it may carry a login or an email). The full text of a failed run is in pipeline_runs.error."""
+    status = getattr(getattr(error, "response", None), "status_code", None)
+    here = [f for f in traceback.extract_tb(error.__traceback__) if Path(f.filename).parent == Path(__file__).parent]
+    place = f" at {Path(here[-1].filename).name}:{here[-1].lineno}" if here else ""
+    return f"{type(error).__name__}{f' {status}' if status else ''}{place}"
 
 
 # --- matching ---

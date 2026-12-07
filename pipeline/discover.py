@@ -1,5 +1,6 @@
 """Three sources of signals: seed repos, code search, stargazers."""
 import logging
+import sys
 from datetime import timedelta
 
 import db
@@ -55,14 +56,14 @@ class Discover:
             try:
                 handle(item)
             except Exception as error:
-                log.warning("%s: item failed: %s", source, error, exc_info=not github.is_gone(error))
+                log.warning("%s: item failed: %s", source, rules.describe(error))
                 failed = failed or not github.is_gone(error)
                 self.errors += 1
         if rotate or not failed:
             db.set_cursor(self.conn, source, rules.iso(self.now))
 
     def source_failed(self, source):
-        log.exception("%s failed", source)
+        log.error("%s failed: %s", source, rules.describe(sys.exception()))
         self.errors += 1
 
     # --- seed repos ---

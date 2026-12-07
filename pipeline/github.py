@@ -50,7 +50,8 @@ def request(method, path, **kwargs):
             wait = 2 ** attempt
         if wait is None or attempt == 3:
             break
-        log.warning("%s %s -> %s, waiting %ss", method, path, response.status_code, wait)
+        # only the first path segment: the rest names people and repositories, and the logs are public
+        log.warning("%s /%s -> %s, waiting %ss", method, path.split("/")[1], response.status_code, wait)
         time.sleep(wait)
     response.raise_for_status()
     return response

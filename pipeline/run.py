@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import secrets
+import sys
 
 import yaml
 
@@ -150,7 +151,7 @@ def sources_for(cfg, signals):
         except Exception as error:
             if not github.is_gone(error):
                 raise
-            log.info("%s %s is gone", signal["repo"], signal["ref"])
+            log.info("a %s signal source is gone", signal["kind"])
     return sources
 
 
@@ -306,6 +307,7 @@ def pipeline(conn, args, stats):
         if not args.no_llm and stats["drafted"] >= args.limit:
             break  # the rest stay 'new' for the next run
         before = dict(llm.meter)
+        lead_id = conn.execute("SELECT id FROM leads WHERE login=?", (login,)).fetchone()[0]  # for the public logs
         try:
             if args.no_llm:
                 enrich(conn, login, now)
@@ -313,12 +315,12 @@ def pipeline(conn, args, stats):
             status = process_lead(conn, cfg, login, signals, group, repo, now)
             failed_in_a_row = 0
             stats[status] += 1
-            log.info("%s: %s", login, status)
+            log.info("lead %s: %s", lead_id, status)
         except llm.Fatal:
             raise
-        except Exception:
+        except Exception as error:
             conn.rollback()
-            log.exception("%s: lead failed, will retry on the next run", login)
+            log.error("lead %s failed: %s, will retry on the next run", lead_id, rules.describe(error))
             stats["errors"] += 1  # ponytail: retried forever, add an attempts counter if one lead keeps failing
             failed_in_a_row += 1
             if failed_in_a_row == 5:  # a broken model id or API must not burn through the whole queue
@@ -360,6 +362,16 @@ def main(argv=None):
         log.info("run finished: %s, cost $%.4f", stats, llm.meter["cost"])
 
 
+def cli(argv=None):
+    """main() for the command line: a traceback in the public Actions log could name a person."""
+    try:
+        main(argv)
+    except llm.Fatal as error:
+        sys.exit(f"run failed: {str(error).split(': ')[0]}")  # "<url> -> 402", without the response body
+    except Exception as error:
+        sys.exit(f"run failed: {rules.describe(error)} (full text in pipeline_runs.error)")
+
+
 def load_env():
     path = rules.ROOT / ".env"
     for line in path.read_text().splitlines() if path.exists() else []:
@@ -372,4 +384,4 @@ if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     load_env()
-    main()
+    cli()

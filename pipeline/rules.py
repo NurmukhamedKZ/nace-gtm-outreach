@@ -16,6 +16,9 @@ MANIFEST = re.compile(r"(requirements[^/]*\.txt|[^/]*\.toml|package\.json|setup\
 NOT_CODE = re.compile(r"(\.(md|mdx|rst|txt|lock|svg|snap|sql|reference|csv|tsv)|-lock\.(json|yaml)|\.min\.js)$")
 
 
+TEST_FILE = re.compile(r"(^|/)(tests?|__tests__|spec)/|(^|/)test_|_test\.\w+$|\.(test|spec)\.\w+$")
+
+
 def load_config():
     return yaml.safe_load((Path(__file__).parent / "signals.yaml").read_text())
 
@@ -86,18 +89,24 @@ def match_line(cfg, path, line, own=None):
 
 
 def scan_files(cfg, files, own=None):
-    """Strongest signal in the files of a PR (GitHub `pulls/N/files` items)."""
-    best = None
+    """Strongest signal in the files of a PR (GitHub `pulls/N/files` items). Tests are ignored."""
+    code, added = [], []
     for f in files:
         path = f["filename"]
-        hits = [(match_line(cfg, path, text, own), number, text) for number, text in added_lines(f.get("patch"))]
-        hits += [(("M", product, pattern), 1, path) for product, spec in cfg["products"].items()
-                 for pattern in spec.get("files", []) if path_match(pattern, path)]
-        for hit, number, text in hits:
-            if hit and (best is None or WEIGHT[hit[0]] > WEIGHT[best["strength"]]):
-                best = {"strength": hit[0], "product": hit[1], "pattern": hit[2], "file": path,
-                        "line": number, "text": text.strip()}
-    return best
+        if TEST_FILE.search(path):
+            continue
+        code += [(match_line(cfg, path, text, own), path, number, text)
+                 for number, text in added_lines(f.get("patch"))]
+        if f.get("status") == "added":  # editing an existing AGENTS.md says nothing about the author
+            added += [(("M", product, pattern), path, 1, path) for product, spec in cfg["products"].items()
+                      for pattern in spec.get("files", []) if path_match(pattern, path)]
+    hits = [h for h in code + added if h[0]]
+    if not hits:
+        return None
+    # max() keeps the first of equals, so a code line wins over a file name
+    (strength, product, pattern), path, number, text = max(hits, key=lambda h: WEIGHT[h[0][0]])
+    return {"strength": strength, "product": product, "pattern": pattern, "file": path, "line": number,
+            "text": text.strip()}
 
 
 def scan_weak(cfg, text):

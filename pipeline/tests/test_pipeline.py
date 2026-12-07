@@ -109,6 +109,16 @@ def test_scan_pr_files_takes_added_lines_only_and_skips_own_package():
     assert rules.scan_files(CFG, [{"filename": "bin.png"}], "x") is None
 
 
+def test_scan_ignores_tests_and_ranks_code_above_config_files():
+    patch = "@@ -0,0 +1 @@\n+r = Router(b)"
+    for path in ("tests/unit/x.py", "pkg/test_x.py", "pkg/x_test.go", "web/x.spec.ts"):
+        assert rules.scan_files(CFG, [{"filename": path, "patch": patch}], "x") is None
+    agents = {"filename": "AGENTS.md", "status": "added"}
+    assert rules.scan_files(CFG, [agents], "x")["product"] == "mcp"
+    assert rules.scan_files(CFG, [agents | {"status": "modified"}], "x") is None
+    assert rules.scan_files(CFG, [agents, {"filename": "z.py", "patch": patch}], "x")["product"] == "router"
+
+
 def test_code_queries_cover_every_product_early():
     queries = rules.code_queries(CFG)
     assert {q["product"] for q in queries[:len(CFG["products"])]} == set(CFG["products"])

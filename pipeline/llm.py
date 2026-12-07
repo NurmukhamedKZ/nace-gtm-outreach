@@ -43,7 +43,8 @@ def chat(model, prompt):
     if not key:
         raise Fatal("OPENROUTER_API_KEY is not set")
     data = post("https://openrouter.ai/api/v1/chat/completions", key, {
-        "model": model, "messages": [{"role": "user", "content": prompt}], "max_tokens": 2000,
+        # reasoning tokens count against the cap: at 2000 Haiku sometimes returned an empty answer
+        "model": model, "messages": [{"role": "user", "content": prompt}], "max_tokens": 8000,
         "usage": {"include": True}})
     meter["cost"] += (data.get("usage") or {}).get("cost") or 0
     return data["choices"][0]["message"]["content"] or ""

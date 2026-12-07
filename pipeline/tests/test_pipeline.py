@@ -783,3 +783,13 @@ def test_regeneration_keeps_the_picked_model(env, monkeypatch):
     fakes.draft_body = "We are 42x faster: {code} {link}"
     run.main(["--only", "seed"])
     assert fakes.calls[2:] == [llm.HAIKU, llm.HAIKU]
+
+
+def test_models_get_room_to_reason_and_still_answer(monkeypatch):
+    """Haiku 5.5 reasons by default; with a 2000 token cap it spent all of them and answered nothing."""
+    sent = []
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test")
+    monkeypatch.setattr(llm, "post", lambda url, key, body: sent.append(body) or
+                        {"choices": [{"message": {"content": "{}"}}], "usage": {"cost": 0}})
+    llm.chat(llm.HAIKU, "x")
+    assert sent[0]["max_tokens"] >= 8000

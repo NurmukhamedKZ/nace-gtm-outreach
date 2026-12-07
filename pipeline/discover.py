@@ -128,7 +128,7 @@ class Discover:
 
     def code_item(self, query, item):
         full_name, path = item["repository"]["full_name"], item["path"]
-        if item["repository"].get("fork"):
+        if item["repository"].get("fork") or rules.ARTIFACT.search(path):
             return
         # code search is fuzzy, so check that the pattern is really there
         lines = [line for m in item.get("text_matches", []) for line in m["fragment"].splitlines()]

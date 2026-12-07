@@ -31,6 +31,8 @@ def build_leads(conn, dirty, staff, now):
     pushed = dict(conn.execute("SELECT full_name, pushed_at FROM repos").fetchall())
     people = {}
     for signal in conn.execute("SELECT * FROM signals WHERE login IS NOT NULL ORDER BY id").fetchall():
+        if signal["kind"] in ("code", "dependency") and rules.ARTIFACT.search(signal["ref"]):
+            continue  # stored before discovery learned to skip them
         people.setdefault(signal["login"], []).append(dict(signal))
     # read everything up front: against Turso every query is a network round trip
     leads = {r["login"]: r for r in conn.execute("SELECT id, login, status, repo FROM leads").fetchall()}

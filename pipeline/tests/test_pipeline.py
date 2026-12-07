@@ -793,3 +793,40 @@ def test_models_get_room_to_reason_and_still_answer(monkeypatch):
                         {"choices": [{"message": {"content": "{}"}}], "usage": {"cost": 0}})
     llm.chat(llm.HAIKU, "x")
     assert sent[0]["max_tokens"] >= 8000
+
+
+# --- build artifacts and vendored code say nothing about the project ---
+
+@pytest.mark.parametrize("path,artifact", [
+    ("reports/mixed-200/run/realworld-requirements.txt", True),
+    ("eval/Benchmarks/requirements.txt", True),
+    ("tests/fixtures/app.py", True),
+    ("pkg/testdata/x.py", True),
+    ("vendor/lib/router.py", True),
+    ("web/node_modules/x/package.json", True),
+    ("requirements.txt", False),
+    ("src/reports.py", False),
+    ("src/vendor_api/client.py", False),
+])
+def test_artifact_paths(path, artifact):
+    assert bool(rules.ARTIFACT.search(path)) == artifact
+    files = [{"filename": path, "patch": "@@ -0,0 +1 @@\n+from litellm import Router"}]
+    if artifact:
+        assert rules.scan_files(CFG, files) is None
+
+
+def test_code_search_and_stored_signals_skip_artifacts(env, monkeypatch):
+    fakes = Fakes(monkeypatch)
+    monkeypatch.setattr(github, "search_code", lambda q: [
+        {"repository": {"full_name": "alice/gw", "fork": False}, "path": "reports/requirements.txt",
+         "html_url": "u", "text_matches": [{"fragment": "litellm==1.0"}]}])
+    run.main(["--only", "code", "--max-queries", "1", "--no-llm"])
+    assert rows(env, "SELECT * FROM signals") == []
+
+    conn = db.connect(f"file:{env}/t.db")  # found before the rule existed
+    now = datetime.now(timezone.utc)
+    db.save_repo(conn, repo(pushed_at=rules.iso(now)))
+    db.upsert_signal(conn, sig(repo="acme/app", kind="dependency", ref="reports/requirements.txt", login="old",
+                               url="u", snippet="s", updated_at=rules.iso(now)))
+    todo, _ = run.build_leads(conn, set(), set(), now)
+    assert todo == [] and fakes.calls == []

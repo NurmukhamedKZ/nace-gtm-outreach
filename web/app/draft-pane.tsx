@@ -1,0 +1,166 @@
+'use client'
+
+import { useRouter } from 'next/navigation'
+import { useEffect, useEffectEvent, useState, useTransition } from 'react'
+import type { Mode } from '@/lib/db'
+import { gmailUrl, REJECT_REASONS, segments, type Claim } from '@/lib/logic'
+import { approve, markSent, reject, saveDraft, setLabel } from './actions'
+
+type Props = {
+  lead: { id: number; status: string; label: number | null; email: string | null; contacted: boolean; rejectReason: string | null }
+  draft: { id: number; channel: string; subject: string; body: string; targetUrl?: string; edited: boolean; model: string | null } | null
+  claims: (Claim & { kind: 'evidence' | 'fact'; detail: string; url?: string })[]
+  mode: Mode
+  suppressed: boolean
+  tab: string
+  prev: number | null
+  next: number | null
+}
+
+const COLOR = { evidence: 'bg-amber-200', fact: 'bg-emerald-200' }
+
+export function DraftPane({ lead, draft, claims, mode, suppressed, tab, prev, next }: Props) {
+  const router = useRouter()
+  const [pending, start] = useTransition()
+  const [editing, setEditing] = useState(false)
+  const [rejecting, setRejecting] = useState(false)
+  const [copied, setCopied] = useState(false)
+  const [subject, setSubject] = useState('')
+  const [body, setBody] = useState('')
+
+  const canApprove = !!draft && lead.status === 'drafted'
+  const canChange = !!draft && (lead.status === 'drafted' || lead.status === 'approved')
+  const canSend = !!draft && !suppressed && (lead.status === 'approved' || (mode === 'live' && lead.status === 'sent' && !lead.contacted))
+
+  const go = (id: number | null) => id && router.replace(`/?q=${tab}&lead=${id}`, { scroll: false })
+  const run = (action: () => Promise<unknown>) => start(async () => void (await action()))
+  const edit = () => {
+    setSubject(draft!.subject)
+    setBody(draft!.body)
+    setRejecting(false)
+    setEditing(true)
+  }
+  const save = () => body.trim() && run(async () => {
+    await saveDraft(draft!.id, subject, body)
+    setEditing(false)
+  })
+
+  const onKey = useEffectEvent((e: KeyboardEvent) => {
+    if (e.metaKey || e.ctrlKey || e.altKey || pending) return
+    if (e.code === 'Escape') {
+      setEditing(false)
+      setRejecting(false)
+      return
+    }
+    if (e.target instanceof HTMLElement && e.target.matches('input, textarea, select')) return
+    // e.code, not e.key: shortcuts keep working on a non-Latin keyboard layout
+    if (e.code === 'KeyJ') go(next)
+    else if (e.code === 'KeyK') go(prev)
+    else if (e.repeat || editing) return
+    else if (e.code === 'KeyA' && canApprove) run(() => approve(lead.id, tab, next))
+    else if (e.code === 'KeyE' && canChange) edit()
+    else if (e.code === 'KeyR' && canChange) setRejecting((v) => !v)
+    else if (e.code === 'Digit1' || e.code === 'Numpad1') run(() => setLabel(lead.id, 1))
+    else if (e.code === 'Digit0' || e.code === 'Numpad0') run(() => setLabel(lead.id, 0))
+    else return
+    e.preventDefault()
+  })
+  useEffect(() => {
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  const { segs, missing } = segments(draft?.body ?? '', claims)
+  const labelClass = (v: number) => `btn ${lead.label === v ? '!bg-zinc-900 text-white' : ''}`
+
+  return (
+    <section className="min-h-0 space-y-3 overflow-auto p-4" aria-busy={pending}>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="rounded bg-zinc-200 px-2 py-0.5 text-xs">{lead.status}{lead.rejectReason && lead.status === 'rejected' ? `: ${lead.rejectReason}` : ''}</span>
+        {draft && <span className="text-xs text-zinc-500">{draft.channel}{draft.edited && ' · edited'}{draft.model && ` · ${draft.model}`}</span>}
+        <span className="ml-auto flex gap-1">
+          <button className={labelClass(1)} aria-pressed={lead.label === 1} disabled={pending} onClick={() => run(() => setLabel(lead.id, 1))}>Fit <kbd>1</kbd></button>
+          <button className={labelClass(0)} aria-pressed={lead.label === 0} disabled={pending} onClick={() => run(() => setLabel(lead.id, 0))}>No fit <kbd>0</kbd></button>
+        </span>
+      </div>
+      {suppressed && <p className="rounded bg-red-100 p-2 text-red-900">On the suppression list — do not contact.</p>}
+
+      {!draft ? (
+        <p className="text-zinc-500">No draft for this lead.</p>
+      ) : editing ? (
+        <form
+          className="space-y-2"
+          onSubmit={(e) => { e.preventDefault(); save() }}
+          onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save() } }}
+        >
+          {draft.channel === 'email' && <input aria-label="Subject" className="field w-full" value={subject} onChange={(e) => setSubject(e.target.value)} />}
+          <textarea aria-label="Body" autoFocus rows={16} className="field w-full" value={body} onChange={(e) => setBody(e.target.value)} />
+          <button className="btn" disabled={pending || !body.trim()}>Save <kbd>⌘↵</kbd></button>{' '}
+          <button className="btn" type="button" onClick={() => setEditing(false)}>Cancel <kbd>Esc</kbd></button>
+        </form>
+      ) : (
+        <article>
+          {draft.channel === 'email' && <p className="mb-2 font-semibold">{draft.subject}</p>}
+          <div className="leading-6 whitespace-pre-wrap">
+            {segs.map((s, i) => {
+              if (!s.claims.length) return <span key={i}>{s.text}</span>
+              return (
+                <span key={i} tabIndex={0} className={`group relative rounded-sm ${COLOR[claims[s.claims[0]].kind]}`}>
+                  {s.text}
+                  <span className="absolute top-full left-0 z-10 hidden w-72 rounded border border-zinc-300 bg-white p-2 text-xs leading-4 whitespace-normal shadow-lg group-hover:block group-focus-within:block">
+                    {s.claims.map((n) => (
+                      <span key={n} className="block">
+                        <b>{claims[n].source}</b>
+                        <span className={`block ${claims[n].kind === 'evidence' ? 'font-mono' : ''}`}>{claims[n].detail || 'source text not available'}</span>
+                        {claims[n].url && <a className="ext" href={claims[n].url} target="_blank" rel="noreferrer">open code</a>}
+                      </span>
+                    ))}
+                  </span>
+                </span>
+              )
+            })}
+          </div>
+          <p className="mt-3 text-xs text-zinc-500">
+            <span className={`px-1 ${COLOR.evidence}`}>evidence</span> <span className={`px-1 ${COLOR.fact}`}>fact</span> · {claims.length} claims
+          </p>
+          {missing.length > 0 && (
+            <p className="mt-1 text-xs text-red-700">Not found in the text (edited?): {missing.map((n) => `“${claims[n].quote}” (${claims[n].source})`).join(', ')}</p>
+          )}
+        </article>
+      )}
+
+      {!editing && (
+        <div className="flex flex-wrap items-center gap-2 border-t border-zinc-200 pt-3">
+          {canApprove && <button className="btn" disabled={pending} onClick={() => run(() => approve(lead.id, tab, next))}>Approve <kbd>a</kbd></button>}
+          {canChange && <button className="btn" disabled={pending} onClick={edit}>Edit <kbd>e</kbd></button>}
+          {canChange && <button className="btn" disabled={pending} aria-expanded={rejecting} onClick={() => setRejecting((v) => !v)}>Reject <kbd>r</kbd></button>}
+          {canSend && mode === 'live' && (
+            <>
+              {draft!.channel === 'email' ? (
+                lead.email ? (
+                  <a className="btn" href={gmailUrl(lead.email, draft!.subject, draft!.body)} target="_blank" rel="noreferrer">Open in Gmail</a>
+                ) : <span className="text-zinc-500">no email address</span>
+              ) : (
+                <>
+                  {draft!.targetUrl && <a className="btn" href={draft!.targetUrl} target="_blank" rel="noreferrer">Open thread</a>}
+                  <button className="btn" onClick={() => navigator.clipboard.writeText(draft!.body).then(() => setCopied(true))}>{copied ? 'Copied' : 'Copy text'}</button>
+                </>
+              )}
+              <button className="btn" disabled={pending} onClick={() => run(() => markSent(lead.id, 'live', tab, next))}>Mark sent</button>
+            </>
+          )}
+          {canSend && mode === 'dry-run' && (
+            <button className="btn" disabled={pending} onClick={() => run(() => markSent(lead.id, 'dry-run', tab, next))}>Mark sent (dry-run)</button>
+          )}
+        </div>
+      )}
+      {rejecting && !editing && (
+        <div className="flex flex-wrap gap-1" role="group" aria-label="Reject reason">
+          {REJECT_REASONS.map((r, i) => (
+            <button key={r} autoFocus={i === 0} className="btn" disabled={pending} onClick={() => run(() => reject(lead.id, r, tab, next))}>{r.replace('_', ' ')}</button>
+          ))}
+        </div>
+      )}
+    </section>
+  )
+}

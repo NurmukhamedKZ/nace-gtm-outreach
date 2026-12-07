@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { authorized, isPublic } from './auth.ts'
-import { ago, confusion, gmailUrl, parseClaims, parseDrex, parseFacts, parseList, pct, safeUrl, segments, whySkipped } from './logic.ts'
+import { AB_SINCE, ago, confusion, gmailUrl, parseClaims, parseDrex, parseFacts, parseList, pct, safeUrl, segments, whySkipped } from './logic.ts'
 
 test('segments: highlights claims, handles overlap and missing quotes', () => {
   const claims = [
@@ -107,4 +107,8 @@ test('parseDrex: API response shape and junk', () => {
   const raw = '{"source":"haiku-fallback","skip_reason":"no email","answers":{"product":{"probabilities":{"none":0.1,"router":0.9,"x":"?"}},"worth_contacting":{"noul":0.8}}}'
   assert.deepEqual(parseDrex(raw), { source: 'haiku-fallback', skipReason: 'no email', worth: 0.8, probabilities: [['router', 0.9], ['none', 0.1]] })
   assert.deepEqual(parseDrex('"x"'), { source: undefined, skipReason: undefined, worth: undefined, probabilities: [] })
+})
+
+test('AB_SINCE is a timestamp comparable with drafts.created_at as text', () => {
+  assert.match(AB_SINCE, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/)
 })

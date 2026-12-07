@@ -1,4 +1,8 @@
 // Pure helpers, safe to import from both server and client.
+import ab from '../ab.json' with { type: 'json' }
+
+/** The draft model A/B starts here; the reason is in ab.json. */
+export const AB_SINCE: string = ab.since
 
 export type Claim = { quote: string; source: string }
 

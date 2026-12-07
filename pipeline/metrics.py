@@ -8,9 +8,12 @@ import json
 from pathlib import Path
 
 import db
+import rules
 import run
 
 MANUAL_MIN = 15  # minutes an SDR spends researching and writing to one lead (same as web Insights)
+# the draft model A/B starts here; the reason is in the file, which the dashboard reads too
+AB_SINCE = json.loads((rules.ROOT / "web/ab.json").read_text())["since"]
 
 HAS_DRAFT = "EXISTS (SELECT 1 FROM drafts d WHERE d.lead_id=l.id)"
 HAS_APPROVAL = "EXISTS (SELECT 1 FROM events e WHERE e.lead_id=l.id AND e.type='approved')"
@@ -62,11 +65,11 @@ def collect(conn):
         "latency_ms": one("SELECT sum(latency_ms) FROM leads"),
         "scorers": [(r["source"], r["n"]) for r in rows(
             "SELECT json_extract(drex_raw,'$.source') source, count(*) n FROM leads"
-            " WHERE drex_fit IS NOT NULL GROUP BY 1 ORDER BY n DESC")],
+            " WHERE drex_fit IS NOT NULL AND drex_raw IS NOT NULL GROUP BY 1 ORDER BY n DESC")],  # a lead that failed after scoring has no answer saved
         "models": rows(  # the A/B of the draft step
             "SELECT coalesce(d.model,'—') model, count(*) drafted, avg(d.cost_usd) cost,"
             f" sum({HAS_APPROVAL}) approved, sum(l.status='rejected') rejected, sum(d.edited) edited"
-            " FROM drafts d JOIN leads l ON l.id=d.lead_id GROUP BY 1 ORDER BY 1"),
+            f" FROM drafts d JOIN leads l ON l.id=d.lead_id WHERE d.created_at>='{AB_SINCE}' GROUP BY 1 ORDER BY 1"),
         "products": rows(
             f"SELECT coalesce(l.product,'—') product, count(*) leads, sum(l.status='skipped') skipped,"
             f" sum({HAS_DRAFT}) drafted, sum({HAS_APPROVAL}) approved, sum(l.cost_usd) cost"
@@ -115,11 +118,11 @@ def markdown(m):
             ("Approval rate", f"{pct(funnel['approved'], drafted)} ({funnel['approved']} / {drafted})"),
             ("Edited", f"{pct(m['edited'], drafted)} ({m['edited']} / {drafted})"),
         ])),
-        ("By draft model", table(["model", "drafts", "generation cost per draft", "approved", "rejected", "edited"], [
+        ("By draft model", (table(["model", "drafts", "generation cost per draft", "approved", "rejected", "edited"], [
             (r["model"], r["drafted"], f"${r['cost']:.4f}",
              *(f"{pct(r[k], r['drafted'])} ({r[k]})" for k in ("approved", "rejected", "edited")))
-            for r in m["models"]]) + "\n\nGeneration cost is the draft call alone (with its regeneration), without"
-            " Drex and evidence."),
+            for r in m["models"]]) if m["models"] else "No drafts since then yet.") + "\n\nGeneration cost is the draft call alone (with its regeneration), without"
+            f" Drex and evidence. Counted since {AB_SINCE} (before that Haiku failed on the token limit)."),
         ("Reject reasons", table(["reason", "leads"], m["reasons"]) if m["reasons"] else "No rejections yet."),
         ("Cost and time", table(["metric", "value"], [
             ("Cost per draft, all included", per(m["cost"], drafted, "${:.4f}")),

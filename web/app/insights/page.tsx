@@ -1,6 +1,6 @@
 import Link from 'next/link'
 import { all, lastRun } from '@/lib/db'
-import { ago, confusion, parseJson, pct } from '@/lib/logic'
+import { AB_SINCE, ago, confusion, parseJson, pct } from '@/lib/logic'
 import { Header } from '../header'
 
 const MANUAL_MIN = 15 // minutes an SDR spends researching and writing to one lead
@@ -11,15 +11,15 @@ const HAS_DRAFT = 'EXISTS (SELECT 1 FROM drafts d WHERE d.lead_id=l.id)'
 const HAS = (type: string) => `EXISTS (SELECT 1 FROM events e WHERE e.lead_id=l.id AND e.type='${type}')`
 
 function Bar({ value, max }: { value: number; max: number }) {
-  return <span className="block h-3 w-full bg-zinc-100"><span className="block h-3 bg-zinc-600" style={{ width: `${max ? Math.min(100, (value / max) * 100) : 0}%` }} /></span>
+  return <span className="block h-2 w-full rounded-sm bg-surface-2"><span className="block h-2 rounded-sm bg-ink-subtle" style={{ width: `${max ? Math.min(100, (value / max) * 100) : 0}%` }} /></span>
 }
 
 function Stat({ title, value, note }: { title: string; value: string; note: React.ReactNode }) {
   return (
-    <div className="rounded border border-zinc-200 p-3">
+    <div className="card">
       <h2>{title}</h2>
-      <p className="text-2xl font-semibold">{value}</p>
-      <p className="text-xs text-zinc-500">{note}</p>
+      <p className="mb-1 text-2xl font-semibold tracking-tight text-ink tabular-nums">{value}</p>
+      <p className="text-xs text-ink-subtle">{note}</p>
     </div>
   )
 }
@@ -54,7 +54,7 @@ export default async function Insights() {
     all<{ model: string; drafted: number; cost: number; approved: number; rejected: number; edited: number }>(
       `SELECT coalesce(d.model,'—') model, count(*) drafted, avg(d.cost_usd) cost, sum(${HAS('approved')}) approved,
          sum(l.status='rejected') rejected, sum(d.edited) edited
-       FROM drafts d JOIN leads l ON l.id=d.lead_id GROUP BY 1 ORDER BY 1`),
+       FROM drafts d JOIN leads l ON l.id=d.lead_id WHERE d.created_at>=? GROUP BY 1 ORDER BY 1`, [AB_SINCE]),
     lastRun(),
   ])
 
@@ -74,10 +74,10 @@ export default async function Insights() {
 
   return (
     <>
-    <Header />
+    <Header active="/insights" />
     <main className="min-h-0 flex-1 overflow-auto">
     <div className="max-w-5xl space-y-6 p-4">
-      <p className="text-xs text-zinc-500">
+      <p className="text-xs text-ink-subtle">
         Data as of {new Date().toISOString().slice(11, 16)} UTC · {run.runs} pipeline {run.runs === 1 ? 'run' : 'runs'}
         {run.finished_at && ` · last finished ${ago(run.finished_at)}`}
       </p>
@@ -89,9 +89,9 @@ export default async function Insights() {
               <tr key={name}>
                 <td className="w-28">{name}</td>
                 <td className="w-16 text-right font-mono">{n}</td>
-                <td className="w-16 text-right font-mono text-zinc-500">{i ? pct(n, funnel[i - 1][1]) : ''}</td>
+                <td className="w-16 text-right font-mono text-ink-subtle">{i ? pct(n, funnel[i - 1][1]) : ''}</td>
                 <td><Bar value={n} max={Math.max(...funnel.map((s) => s[1]))} /></td>
-                <td className="w-40 text-xs text-zinc-500">{note}</td>
+                <td className="w-40 text-xs text-ink-subtle">{note}</td>
               </tr>
             ))}
           </tbody>
@@ -115,13 +115,13 @@ export default async function Insights() {
               <tr><td>Drex: no fit</td><td className="font-mono">FN {c.fn}</td><td className="font-mono">TN {c.tn}</td></tr>
             </tbody>
           </table>
-          <p className="mt-1 text-xs text-zinc-500">
+          <p className="mt-1 text-xs text-ink-subtle">
             Fit = product is not “none” and drex_fit ≥ 0.35, including {c.unreachable} skipped for reachability.
           </p>
         </div>
         <div>
           <h2>Reject reasons</h2>
-          {reasons.length === 0 && <p className="text-zinc-500">No rejections yet.</p>}
+          {reasons.length === 0 && <p className="text-ink-subtle">No rejections yet.</p>}
           {reasons.map((r) => (
             <div key={r.reject_reason} className="flex items-center gap-2">
               <span className="w-28">{r.reject_reason}</span>
@@ -142,7 +142,7 @@ export default async function Insights() {
 
       <section>
         <h2>Draft model A/B</h2>
-        {models.length === 0 && <p className="text-zinc-500">No drafts yet.</p>}
+        {models.length === 0 && <p className="text-ink-subtle">No drafts since then yet.</p>}
         <table>
           <thead><tr><th>model</th><th>drafts</th><th>generation cost per draft</th><th>approved</th><th>rejected</th><th>edited</th></tr></thead>
           <tbody>
@@ -154,6 +154,9 @@ export default async function Insights() {
             ))}
           </tbody>
         </table>
+        <p className="mt-1 text-xs text-ink-subtle">
+          Since {AB_SINCE.slice(0, 16).replace('T', ' ')} UTC (before that Haiku failed on the token limit).
+        </p>
       </section>
 
       <section>
@@ -183,7 +186,7 @@ export default async function Insights() {
 
       <section>
         <h2>Pipeline runs</h2>
-        {runs.length === 0 && <p className="text-zinc-500">No runs yet.</p>}
+        {runs.length === 0 && <p className="text-ink-subtle">No runs yet.</p>}
         <table>
           <thead><tr><th>started (UTC)</th><th>duration</th><th>stats</th><th>cost</th><th>error</th></tr></thead>
           <tbody>
@@ -193,7 +196,7 @@ export default async function Insights() {
                 <td>{r.finished_at ? `${Math.round((Date.parse(r.finished_at) - Date.parse(r.started_at)) / 1000)} s` : 'unfinished'}</td>
                 <td className="text-xs">{Object.entries(parseJson<object>(r.stats, {})).map(([k, v]) => `${k} ${v}`).join(' · ')}</td>
                 <td className="font-mono">${r.cost_usd.toFixed(4)}</td>
-                <td className="text-xs text-red-700">{r.error}</td>
+                <td className="text-xs text-danger">{r.error}</td>
               </tr>
             ))}
           </tbody>

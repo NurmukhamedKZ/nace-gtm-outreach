@@ -1,0 +1,4 @@
+{
+  "since": "2026-12-07T19:40:50Z",
+  "why": "The draft model A/B counts only drafts of runs started after commit 19dd83b. Before it Haiku often returned nothing (its reasoning used up the 2000 token cap), so Sonnet got those leads and the comparison was skewed. Read by web/lib/logic.ts and pipeline/metrics.py."
+}

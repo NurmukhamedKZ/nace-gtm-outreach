@@ -17,7 +17,7 @@ type Props = {
   next: number | null
 }
 
-const COLOR = { evidence: 'bg-amber-200', fact: 'bg-emerald-200' }
+const COLOR = { evidence: 'bg-evidence text-evidence-ink', fact: 'bg-fact text-fact-ink' }
 
 export function DraftPane({ lead, draft, claims, mode, suppressed, tab, prev, next }: Props) {
   const router = useRouter()
@@ -78,22 +78,22 @@ export function DraftPane({ lead, draft, claims, mode, suppressed, tab, prev, ne
   }, [])
 
   const { segs, missing } = segments(draft?.body ?? '', claims)
-  const labelClass = (v: number) => `btn ${lead.label === v ? '!bg-zinc-900 text-white' : ''}`
+  const labelClass = (v: number) => `btn ${lead.label === v ? 'border-ink-subtle bg-surface-3 text-ink' : ''}`
 
   return (
     <section className="min-h-0 space-y-3 overflow-auto p-4" aria-busy={pending}>
       <div className="flex flex-wrap items-center gap-2">
-        <span className="rounded bg-zinc-200 px-2 py-0.5 text-xs">{lead.status}{lead.rejectReason && lead.status === 'rejected' ? `: ${lead.rejectReason}` : ''}</span>
-        {draft && <span className="text-xs text-zinc-500">{draft.channel}{draft.edited && ' · edited'}{draft.model && ` · ${draft.model}`}</span>}
+        <span className="pill">{lead.status}{lead.rejectReason && lead.status === 'rejected' ? `: ${lead.rejectReason}` : ''}</span>
+        {draft && <span className="text-xs text-ink-subtle">{draft.channel}{draft.edited && ' · edited'}{draft.model && ` · ${draft.model}`}</span>}
         <span className="ml-auto flex gap-1">
           <button className={labelClass(1)} aria-pressed={lead.label === 1} disabled={pending} onClick={() => run(() => setLabel(lead.id, 1))}>Fit <kbd>1</kbd></button>
           <button className={labelClass(0)} aria-pressed={lead.label === 0} disabled={pending} onClick={() => run(() => setLabel(lead.id, 0))}>No fit <kbd>0</kbd></button>
         </span>
       </div>
-      {suppressed && <p className="rounded bg-red-100 p-2 text-red-900">On the suppression list — do not contact.</p>}
+      {suppressed && <p className="rounded-md border border-danger/50 bg-danger/10 p-2 text-danger">On the suppression list — do not contact.</p>}
 
       {!draft ? (
-        <p className="text-zinc-500">No draft for this lead.</p>
+        <p className="text-ink-subtle">No draft for this lead.</p>
       ) : editing ? (
         <form
           className="space-y-2"
@@ -104,18 +104,18 @@ export function DraftPane({ lead, draft, claims, mode, suppressed, tab, prev, ne
           <textarea aria-label="Body" autoFocus rows={16} className="field w-full" value={body} onChange={(e) => setBody(e.target.value)} />
           <button className="btn" disabled={pending || !body.trim()}>Save <kbd>⌘↵</kbd></button>{' '}
           <button className="btn" type="button" onClick={() => setEditing(false)}>Cancel <kbd>Esc</kbd></button>
-          {error && <p role="alert" className="text-red-700">{error}</p>}
+          {error && <p role="alert" className="text-danger">{error}</p>}
         </form>
       ) : (
         <article className="wrap-anywhere">
-          {draft.channel === 'email' && <p className="mb-2 font-semibold">{draft.subject}</p>}
-          <div className="leading-6 whitespace-pre-wrap">
+          {draft.channel === 'email' && <h1 className="mb-3 text-base">{draft.subject}</h1>}
+          <div className="text-[14px] leading-6 whitespace-pre-wrap text-ink-muted">
             {segs.map((s, i) => {
               if (!s.claims.length) return <span key={i}>{s.text}</span>
               return (
                 <span key={i} tabIndex={0} className={`group relative rounded-sm ${COLOR[claims[s.claims[0]].kind]}`}>
                   {s.text}
-                  <span className="absolute top-full left-0 z-10 hidden w-72 rounded border border-zinc-300 bg-white p-2 text-xs leading-4 whitespace-normal shadow-lg group-hover:block group-focus-within:block">
+                  <span className="popover absolute top-full left-0 z-10 hidden w-72 text-xs leading-4 whitespace-normal group-hover:block group-focus-within:block">
                     {s.claims.map((n) => (
                       <span key={n} className="block">
                         <b>{claims[n].source}</b>
@@ -128,17 +128,17 @@ export function DraftPane({ lead, draft, claims, mode, suppressed, tab, prev, ne
               )
             })}
           </div>
-          <p className="mt-3 text-xs text-zinc-500">
-            <span className={`px-1 ${COLOR.evidence}`}>evidence</span> <span className={`px-1 ${COLOR.fact}`}>fact</span> · {claims.length} claims
+          <p className="mt-3 text-xs text-ink-subtle">
+            <span className={`rounded-sm px-1 ${COLOR.evidence}`}>evidence</span> <span className={`rounded-sm px-1 ${COLOR.fact}`}>fact</span> · {claims.length} claims
           </p>
           {missing.length > 0 && (
-            <p className="mt-1 text-xs text-red-700">Not found in the text (edited?): {missing.map((n) => `“${claims[n].quote}” (${claims[n].source})`).join(', ')}</p>
+            <p className="mt-1 text-xs text-danger">Not found in the text (edited?): {missing.map((n) => `“${claims[n].quote}” (${claims[n].source})`).join(', ')}</p>
           )}
         </article>
       )}
 
       {!editing && (
-        <div className="flex flex-wrap items-center gap-2 border-t border-zinc-200 pt-3">
+        <div className="flex flex-wrap items-center gap-2 border-t border-hairline pt-3">
           {canApprove && <button className="btn btn-primary" disabled={pending} onClick={() => run(() => approve(lead.id, tab, next))}>Approve <kbd>a</kbd></button>}
           {canChange && <button className="btn" disabled={pending} onClick={edit}>Edit <kbd>e</kbd></button>}
           {canChange && <button className="btn btn-danger" disabled={pending} aria-expanded={rejecting} onClick={() => setRejecting((v) => !v)}>Reject <kbd>r</kbd></button>}
@@ -147,7 +147,7 @@ export function DraftPane({ lead, draft, claims, mode, suppressed, tab, prev, ne
               {draft!.channel === 'email' ? (
                 lead.email ? (
                   <a className="btn" href={gmailUrl(lead.email, draft!.subject, draft!.body)} target="_blank" rel="noreferrer">Open in Gmail</a>
-                ) : <span className="text-zinc-500">no email address</span>
+                ) : <span className="text-ink-subtle">no email address</span>
               ) : (
                 <>
                   {draft!.targetUrl && <a className="btn" href={draft!.targetUrl} target="_blank" rel="noreferrer">Open thread</a>}

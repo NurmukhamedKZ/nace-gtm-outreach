@@ -9,6 +9,7 @@ import export_blind
 import metrics
 
 SONNET, HAIKU = "anthropic/claude-sonnet-5.5", "anthropic/claude-haiku-5.5"
+AFTER = "2026-12-08T00:00:00Z"  # a run started after metrics.AB_SINCE
 
 
 @pytest.fixture(params=["sqlite3", "libsql"])
@@ -29,9 +30,12 @@ def conn(tmp_path, request):
         conn.execute("INSERT INTO leads (id,login,product,drex_fit,status,human_label,reject_reason,cost_usd,"
                      "latency_ms,token,repo) VALUES (?,?,?,?,?,?,?,?,?,?,'a/one')", (*lead, f"tok{lead[0]}"))
     for lead_id, edited, model, cost in ((1, 0, SONNET, 0.012), (2, 1, HAIKU, 0.002)):
-        conn.execute("INSERT INTO drafts (lead_id,channel,subject,body,edited,model,cost_usd)"
-                     " VALUES (?,'email','Your router',?,?,?,?)",
-                     (lead_id, f"Personal text http://x.app/r/tok{lead_id}", edited, model, cost))
+        conn.execute("INSERT INTO drafts (lead_id,channel,subject,body,edited,model,cost_usd,created_at)"
+                     " VALUES (?,'email','Your router',?,?,?,?,?)",
+                     (lead_id, f"Personal text http://x.app/r/tok{lead_id}", edited, model, cost, AFTER))
+    # written before the token-limit fix: part of the funnel, not of the A/B
+    conn.execute("INSERT INTO drafts (lead_id,channel,subject,body,model,cost_usd,created_at)"
+                 " VALUES (1,'email','Old','Old text http://x.app/r/tok1',?,9,'2026-12-07T19:14:00Z')", (SONNET,))
     for kind, ref, login, strength in (("pr", "#1", "ann", "M"), ("pr", "#2", "bob", "S"), ("issue", "#3", "ann", "W"),
                                        ("dependency", "r.txt", "eve", "S")):
         conn.execute("INSERT INTO signals (repo,login,product,strength,kind,ref) VALUES ('a/one',?,'router',?,?,?)",
@@ -98,8 +102,8 @@ def add_drafts(conn, models):
     for number, model in enumerate(models, 10):
         conn.execute("INSERT INTO leads (id,token,login,repo,status) VALUES (?,?,?,'a/one','drafted')",
                      (number, f"tok{number}", f"user{number}"))
-        conn.execute("INSERT INTO drafts (lead_id,channel,subject,body,model) VALUES (?,'email','S',?,?)",
-                     (number, f"Text http://x.app/r/tok{number}", model))
+        conn.execute("INSERT INTO drafts (lead_id,channel,subject,body,model,created_at) VALUES (?,'email','S',?,?,?)",
+                     (number, f"Text http://x.app/r/tok{number}", model, AFTER))
     conn.commit()
 
 
@@ -112,6 +116,7 @@ def test_blind_export_and_scores(conn, tmp_path):
     assert {v: variants.count(v) for v in variants} == {SONNET: 2, HAIKU: 2, "baseline": 2}  # equal parts
     assert [r["id"] for r in texts] == [r["id"] for r in key] == [str(n) for n in range(1, 7)]
     assert all("/r/preview" in r["text"] and "/r/tok" not in r["text"] for r in texts)  # raters must not log clicks
+    assert not any("Old text" in r["text"] for r in texts)
     variant = {r["id"]: r["variant"] for r in key}
     assert all("Check out Nace Drex" in r["text"] for r in texts if variant[r["id"]] == "baseline")
     with pytest.raises(SystemExit):  # never overwrite the key of a running evaluation
@@ -151,3 +156,11 @@ def test_blind_skips_edited_drafts(conn, tmp_path):
     export_blind.export(conn, 5, tmp_path)
     assert [r["variant"] for r in read(tmp_path / "blind_key.csv") if r["variant"] != "baseline"] == [SONNET]
     assert len(read(tmp_path / "blind_key.csv")) == 2  # bob's draft was edited by hand
+
+
+def test_a_failed_lead_without_a_saved_answer_and_an_empty_ab(conn):
+    conn.execute("""UPDATE leads SET drex_raw='{"source": "drex"}' WHERE id=1""")  # the others have none
+    conn.execute("DELETE FROM drafts")
+    text = metrics.markdown(metrics.collect(conn))
+    assert "Scored by: drex 1." in text
+    assert "No drafts since then yet." in text

@@ -107,3 +107,12 @@ export async function logClick(token: string, userAgent: string) {
     args: [new Date().toISOString(), JSON.stringify({ ua: userAgent.slice(0, 200) }), token],
   })
 }
+
+/** The latest finished pipeline run and how many runs there were in total. */
+export async function lastRun() {
+  const [row] = await all<{ runs: number; finished_at: string | null; drafted: number | null }>(
+    `SELECT (SELECT count(*) FROM pipeline_runs) runs, finished_at, json_extract(stats,'$.drafted') drafted
+     FROM (SELECT 1) LEFT JOIN (SELECT * FROM pipeline_runs WHERE finished_at IS NOT NULL ORDER BY finished_at DESC LIMIT 1)`,
+  )
+  return row
+}

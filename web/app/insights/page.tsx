@@ -1,8 +1,10 @@
-import { all } from '@/lib/db'
-import { confusion, parseJson, pct } from '@/lib/logic'
+import Link from 'next/link'
+import { all, lastRun } from '@/lib/db'
+import { ago, confusion, parseJson, pct } from '@/lib/logic'
 import { Header } from '../header'
 
 const MANUAL_MIN = 15 // minutes an SDR spends researching and writing to one lead
+const MIN_LABELS = 30 // below this, precision says little
 
 const distinct = (type: string, extra = '') => `(SELECT count(DISTINCT lead_id) FROM events WHERE type='${type}' ${extra})`
 const HAS_DRAFT = 'EXISTS (SELECT 1 FROM drafts d WHERE d.lead_id=l.id)'
@@ -12,7 +14,7 @@ function Bar({ value, max }: { value: number; max: number }) {
   return <span className="block h-3 w-full bg-zinc-100"><span className="block h-3 bg-zinc-600" style={{ width: `${max ? Math.min(100, (value / max) * 100) : 0}%` }} /></span>
 }
 
-function Stat({ title, value, note }: { title: string; value: string; note: string }) {
+function Stat({ title, value, note }: { title: string; value: string; note: React.ReactNode }) {
   return (
     <div className="rounded border border-zinc-200 p-3">
       <h2>{title}</h2>
@@ -23,7 +25,7 @@ function Stat({ title, value, note }: { title: string; value: string; note: stri
 }
 
 export default async function Insights() {
-  const [[f], labels, reasons, [cost], products, signals, runs, models] = await Promise.all([
+  const [[f], labels, reasons, [cost], products, signals, runs, models, run] = await Promise.all([
     all<Record<string, number>>(`SELECT
       (SELECT count(*) FROM signals) signals,
       (SELECT count(*) FROM leads) leads,
@@ -53,6 +55,7 @@ export default async function Insights() {
       `SELECT coalesce(d.model,'—') model, count(*) drafted, avg(d.cost_usd) cost, sum(${HAS('approved')}) approved,
          sum(l.status='rejected') rejected, sum(d.edited) edited
        FROM drafts d JOIN leads l ON l.id=d.lead_id GROUP BY 1 ORDER BY 1`),
+    lastRun(),
   ])
 
   const funnel: [string, number, string?][] = [
@@ -62,6 +65,9 @@ export default async function Insights() {
     ['click', f.click], ['reply', f.reply],
   ]
   const c = confusion(labels)
+  const labelHint = c.n < MIN_LABELS && (
+    <>Label leads in the <Link className="ext" href="/">Inbox</Link> with keys 1 / 0, at least {MIN_LABELS} needed (now {c.n}).</>
+  )
   const avgSec = cost.n ? (cost.latency ?? 0) / cost.n / 1000 : 0
   // everything spent, skipped leads included, per lead that got a draft
   const draftSec = f.drafted ? (cost.latency ?? 0) / f.drafted / 1000 : 0
@@ -71,6 +77,10 @@ export default async function Insights() {
     <Header />
     <main className="min-h-0 flex-1 overflow-auto">
     <div className="max-w-5xl space-y-6 p-4">
+      <p className="text-xs text-zinc-500">
+        Data as of {new Date().toISOString().slice(11, 16)} UTC · {run.runs} pipeline {run.runs === 1 ? 'run' : 'runs'}
+        {run.finished_at && ` · last finished ${ago(run.finished_at)}`}
+      </p>
       <section>
         <h2>Funnel (share of previous step)</h2>
         <table>
@@ -89,8 +99,8 @@ export default async function Insights() {
       </section>
 
       <section className="grid grid-cols-4 gap-3">
-        <Stat title="Precision" value={pct(c.tp, c.tp + c.fp)} note={`TP / (TP + FP) = ${c.tp} / ${c.tp + c.fp}`} />
-        <Stat title="Agreement" value={pct(c.tp + c.tn, c.n)} note={`(TP + TN) / N = ${c.tp + c.tn} / ${c.n} labeled`} />
+        <Stat title="Precision" value={pct(c.tp, c.tp + c.fp)} note={(c.tp + c.fp === 0 && labelHint) || `TP / (TP + FP) = ${c.tp} / ${c.tp + c.fp}`} />
+        <Stat title="Agreement" value={pct(c.tp + c.tn, c.n)} note={(c.n === 0 && labelHint) || `(TP + TN) / N = ${c.tp + c.tn} / ${c.n} labeled`} />
         <Stat title="Approval rate" value={pct(f.approved, f.drafted)} note={`approved / drafted = ${f.approved} / ${f.drafted}`} />
         <Stat title="Edited" value={pct(f.edited, f.drafted)} note={`edited / drafted = ${f.edited} / ${f.drafted}`} />
       </section>

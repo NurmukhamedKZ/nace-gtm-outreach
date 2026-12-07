@@ -6,6 +6,8 @@ h2 { @apply mb-1 text-xs font-semibold uppercase tracking-wide text-zinc-500; }
 a.ext { @apply text-blue-700 underline-offset-2 hover:underline; }
 button, summary { @apply cursor-pointer; }
 .btn { @apply rounded border border-zinc-300 bg-white px-2 py-1 hover:bg-zinc-100 disabled:opacity-50; }
+.btn-primary { @apply border-zinc-900 bg-zinc-900 text-white hover:bg-zinc-700; }
+.btn-danger { @apply border-red-300 text-red-700 hover:bg-red-50; }
 .field { @apply rounded border border-zinc-300 px-2 py-1; }
 table { @apply w-full border-collapse text-left; }
 th { @apply border-b border-zinc-300 px-2 py-1 text-xs font-semibold text-zinc-500; }

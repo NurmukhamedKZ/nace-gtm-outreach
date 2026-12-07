@@ -59,10 +59,10 @@ export const gmailUrl = (to: string, subject: string, body: string) =>
 
 export const safeUrl = (u: unknown) => (typeof u === 'string' && /^https?:\/\//i.test(u) ? u : undefined)
 
-/** Pipeline cron is `0 *\/3 * * *` (UTC). */
-export function nextRunAt(now = new Date()) {
-  const step = 3 * 3600_000
-  return new Date((Math.floor(now.getTime() / step) + 1) * step).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
+export function ago(stamp: string, now = new Date()) {
+  const min = Math.floor((now.getTime() - Date.parse(stamp)) / 60_000)
+  if (min < 1) return 'just now'
+  return min < 60 ? `${min} min ago` : `${Math.floor(min / 60)} h ${min % 60} min ago`
 }
 
 export const REJECT_REASONS = ['wrong_product', 'not_relevant', 'bad_tone', 'factual_error', 'other'] as const
@@ -94,4 +94,12 @@ export function parseDrex(s: unknown) {
       .filter((e): e is [string, number] => typeof e[1] === 'number')
       .sort((x, y) => y[1] - x[1]),
   }
+}
+
+/** Why a lead was skipped: the pipeline's own reason, otherwise the scoring rule it failed. */
+export function whySkipped(drexRaw: unknown, product: string | null, fit: number | null) {
+  const reason = parseDrex(drexRaw).skipReason
+  if (reason) return reason
+  if (product === 'none') return 'product: none'
+  if (fit !== null && fit < 0.35) return `low fit (drex_fit ${fit.toFixed(2)} < 0.35)`
 }

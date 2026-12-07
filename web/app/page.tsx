@@ -1,8 +1,8 @@
 import Link from 'next/link'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
-import { all, getMode, isSuppressed } from '@/lib/db'
-import { nextRunAt, parseClaims, parseDrex, parseFacts, parseJson, parseList, safeUrl, STATUSES } from '@/lib/logic'
+import { all, getMode, isSuppressed, lastRun } from '@/lib/db'
+import { ago, parseClaims, parseDrex, parseFacts, parseJson, parseList, safeUrl, STATUSES } from '@/lib/logic'
 import { DraftPane } from './draft-pane'
 import { Header } from './header'
 
@@ -28,10 +28,11 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<Re
   const sp = await searchParams
   const picked = Number(sp.lead) ? (await all<Lead>(`${SELECT} WHERE l.id=?`, [Number(sp.lead)]))[0] : undefined
   const tab = STATUSES.includes(String(sp.q)) ? String(sp.q) : (picked?.status ?? 'drafted')
-  const [queue, counts, mode] = await Promise.all([
+  const [queue, counts, mode, run] = await Promise.all([
     all<Lead>(`${SELECT} WHERE l.status=? ORDER BY l.score DESC, l.id`, [tab]),
     all<{ status: string; n: number }>('SELECT status, count(*) n FROM leads GROUP BY status'),
     getMode(),
+    lastRun(),
   ])
   const lead = picked ?? queue[0]
   const index = queue.findIndex((l) => l.id === lead?.id)
@@ -76,7 +77,11 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<Re
         <Detail lead={lead} tab={tab} mode={mode} prev={queue[index - 1]?.id ?? null} next={queue[index + 1]?.id ?? (index < 0 ? (queue[0]?.id ?? null) : null)} />
       ) : (
         <p className="col-span-2 p-8 text-zinc-500">
-          {tab === 'drafted' ? `Queue is empty — next pipeline run at ${nextRunAt()}.` : `No ${tab} leads.`}
+          {tab !== 'drafted'
+            ? `No ${tab} leads.`
+            : run.finished_at
+              ? `Queue is empty — last pipeline run ${ago(run.finished_at)} · ${run.drafted ?? 0} drafts.`
+              : 'Queue is empty — no pipeline run has finished yet.'}
         </p>
       )}
     </main>
@@ -137,7 +142,7 @@ async function Detail({ lead, tab, mode, prev, next }: { lead: Lead; tab: string
                 <span className="rounded bg-zinc-200 px-1 font-mono text-xs">{s.strength}</span> {s.product} · {s.kind}{' '}
                 <a className="ext font-mono text-xs" href={safeUrl(s.url)} target="_blank" rel="noreferrer">{s.repo !== lead.repo && `${s.repo} `}{s.ref}</a>
               </p>
-              {s.snippet && <pre className="max-h-32 overflow-auto rounded bg-zinc-50 p-2 text-xs whitespace-pre-wrap">{s.snippet}</pre>}
+              {s.snippet && <pre className="max-h-32 overflow-auto rounded bg-zinc-50 p-2 text-xs whitespace-pre-wrap wrap-anywhere">{s.snippet}</pre>}
             </div>
           ))}
         </div>
@@ -165,7 +170,7 @@ async function Detail({ lead, tab, mode, prev, next }: { lead: Lead; tab: string
           {lead.drex_raw && (
             <details className="text-xs text-zinc-500">
               <summary>raw</summary>
-              <pre className="whitespace-pre-wrap">{lead.drex_raw}</pre>
+              <pre className="whitespace-pre-wrap wrap-anywhere">{lead.drex_raw}</pre>
             </details>
           )}
         </div>
@@ -176,7 +181,7 @@ async function Detail({ lead, tab, mode, prev, next }: { lead: Lead; tab: string
           {evidence.map((e) => (
             <div key={e.id} className="mb-2">
               <a className="ext font-mono text-xs" href={safeUrl(e.url)} target="_blank" rel="noreferrer">{e.file}{e.line ? `:${e.line}` : ''}</a>
-              <pre className="max-h-32 overflow-auto rounded bg-zinc-50 p-2 text-xs whitespace-pre-wrap">{e.quote}</pre>
+              <pre className="max-h-32 overflow-auto rounded bg-zinc-50 p-2 text-xs whitespace-pre-wrap wrap-anywhere">{e.quote}</pre>
               <p className="text-zinc-600">{e.why_relevant}</p>
             </div>
           ))}

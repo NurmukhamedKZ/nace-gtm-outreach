@@ -107,7 +107,7 @@ export function DraftPane({ lead, draft, claims, mode, suppressed, tab, prev, ne
           {error && <p role="alert" className="text-red-700">{error}</p>}
         </form>
       ) : (
-        <article>
+        <article className="wrap-anywhere">
           {draft.channel === 'email' && <p className="mb-2 font-semibold">{draft.subject}</p>}
           <div className="leading-6 whitespace-pre-wrap">
             {segs.map((s, i) => {
@@ -139,9 +139,9 @@ export function DraftPane({ lead, draft, claims, mode, suppressed, tab, prev, ne
 
       {!editing && (
         <div className="flex flex-wrap items-center gap-2 border-t border-zinc-200 pt-3">
-          {canApprove && <button className="btn" disabled={pending} onClick={() => run(() => approve(lead.id, tab, next))}>Approve <kbd>a</kbd></button>}
+          {canApprove && <button className="btn btn-primary" disabled={pending} onClick={() => run(() => approve(lead.id, tab, next))}>Approve <kbd>a</kbd></button>}
           {canChange && <button className="btn" disabled={pending} onClick={edit}>Edit <kbd>e</kbd></button>}
-          {canChange && <button className="btn" disabled={pending} aria-expanded={rejecting} onClick={() => setRejecting((v) => !v)}>Reject <kbd>r</kbd></button>}
+          {canChange && <button className="btn btn-danger" disabled={pending} aria-expanded={rejecting} onClick={() => setRejecting((v) => !v)}>Reject <kbd>r</kbd></button>}
           {canSend && mode === 'live' && (
             <>
               {draft!.channel === 'email' ? (

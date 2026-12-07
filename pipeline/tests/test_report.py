@@ -156,3 +156,11 @@ def test_blind_skips_edited_drafts(conn, tmp_path):
     export_blind.export(conn, 5, tmp_path)
     assert [r["variant"] for r in read(tmp_path / "blind_key.csv") if r["variant"] != "baseline"] == [SONNET]
     assert len(read(tmp_path / "blind_key.csv")) == 2  # bob's draft was edited by hand
+
+
+def test_a_failed_lead_without_a_saved_answer_and_an_empty_ab(conn):
+    conn.execute("""UPDATE leads SET drex_raw='{"source": "drex"}' WHERE id=1""")  # the others have none
+    conn.execute("DELETE FROM drafts")
+    text = metrics.markdown(metrics.collect(conn))
+    assert "Scored by: drex 1." in text
+    assert "No drafts since then yet." in text

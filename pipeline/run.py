@@ -7,6 +7,7 @@ import base64
 import json
 import logging
 import os
+import random
 import secrets
 import sys
 
@@ -181,7 +182,13 @@ def extract_evidence(cfg, product, signals):
     return evidence
 
 
-def write_draft(template, product, channel, person, evidence, link):
+def draft_model():
+    """A/B of the draft step: a random model per lead, recorded in drafts.model."""
+    models = [m.strip() for m in os.environ.get("DRAFT_MODELS", "").split(",") if m.strip()]
+    return random.choice(models or [llm.SONNET, llm.HAIKU])
+
+
+def write_draft(model, template, product, channel, person, evidence, link):
     facts = yaml.safe_load((rules.ROOT / "pipeline/facts.yaml").read_text())
     prompt = (template["prompt"].replace("{product}", product).replace("{link}", link)  # same as the web preview
               + f'\n\n"{product}" above is an internal key: in the message call the product "{PRODUCT_NAMES[product]}".'
@@ -197,7 +204,7 @@ def write_draft(template, product, channel, person, evidence, link):
               ' of body>", "source": "evidence:<id>" or "fact:<key>"}]}. Mark every factual statement in claims.'
               ' If you should not write this message at all, return an empty body.')
     for attempt in range(2):
-        out = llm.parse_json(llm.chat(llm.SONNET, prompt))
+        out = llm.parse_json(llm.chat(model, prompt))
         body = (out.get("body") or "").strip()
         claims, problems = rules.check_draft(body, out.get("claims"), evidence, facts, link, channel)
         if not body or not problems:
@@ -271,15 +278,16 @@ def process_lead(conn, cfg, login, signals, group, repo, now):
         return finish("skipped", "suppressed")
 
     link = f"{os.environ.get('PUBLIC_BASE_URL', 'http://localhost:3000').rstrip('/')}/r/{lead['token']}"
+    model = draft_model()
     before = dict(llm.meter)
-    draft = write_draft(template, product, channel, person, evidence, link)
+    draft = write_draft(model, template, product, channel, person, evidence, link)
     if not draft["body"]:
         return finish("skipped", "comment_not_relevant")
     conn.execute(
         "INSERT INTO drafts (lead_id,channel,template_id,subject,body,target_url,evidence,claims,model,cost_usd,"
         "latency_ms,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
         (lead["id"], channel, template["id"], draft["subject"], draft["body"],
-         best["url"] if channel == "github" else None, json.dumps(evidence), json.dumps(draft["claims"]), llm.SONNET,
+         best["url"] if channel == "github" else None, json.dumps(evidence), json.dumps(draft["claims"]), model,
          llm.meter["cost"] - before["cost"], llm.meter["ms"] - before["ms"], rules.iso(now)))
     return finish("drafted")  # same commit as the draft
 

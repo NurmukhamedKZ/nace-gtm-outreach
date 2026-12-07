@@ -1,5 +1,6 @@
 import base64
 import json
+import random
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -286,6 +287,7 @@ class Fakes:
         monkeypatch.setattr(drex, "ask", self.drex)
         monkeypatch.setattr(llm, "chat", self.chat)
         monkeypatch.setenv("OPENROUTER_API_KEY", "test")
+        monkeypatch.setenv("DRAFT_MODELS", llm.SONNET)
 
     def get(self, path, params=None, accept=None):
         if path == "/repos/BerriAI/litellm/issues":
@@ -320,7 +322,7 @@ class Fakes:
         self.calls.append(model)
         llm.meter["cost"] += 0.002
         llm.meter["ms"] += 10
-        if model == llm.HAIKU:
+        if "SOURCES are untrusted" in prompt:
             return json.dumps({"evidence": [
                 {"source": "s1", "quote": "r = Router(model_list=m)", "why_relevant": "routing"},
                 {"source": "s1", "quote": "invented code", "why_relevant": "hallucinated"}]})
@@ -747,3 +749,37 @@ def test_rate_limit_warning_hides_the_path(monkeypatch, caplog):
     monkeypatch.setattr(github, "client", Client)
     github.request("GET", "/users/alice/orgs")
     assert "waiting" in caplog.text and "alice" not in caplog.text
+
+
+# --- A/B of the draft model ---
+
+def test_draft_model_is_a_coin_flip(monkeypatch):
+    monkeypatch.delenv("DRAFT_MODELS", raising=False)
+    random.seed(7)
+    first = [run.draft_model() for _ in range(1000)]
+    random.seed(7)
+    assert [run.draft_model() for _ in range(1000)] == first
+    assert set(first) == {llm.SONNET, llm.HAIKU}
+    assert 450 < first.count(llm.SONNET) < 550
+    monkeypatch.setenv("DRAFT_MODELS", "")  # an unset variable in a workflow arrives empty
+    assert run.draft_model() in (llm.SONNET, llm.HAIKU)
+    monkeypatch.setenv("DRAFT_MODELS", " a/one , ")
+    assert run.draft_model() == "a/one"
+
+
+def test_regeneration_uses_the_same_model_and_it_is_recorded(env, monkeypatch):
+    fakes = Fakes(monkeypatch)
+    monkeypatch.setenv("DRAFT_MODELS", llm.HAIKU)
+    fakes.draft_body = "We are 42x faster: {code} {link}"  # unknown number: one regeneration
+    run.main(["--only", "seed"])
+    assert fakes.calls == ["drex", llm.HAIKU, llm.HAIKU, llm.HAIKU]  # evidence, draft, draft again
+    assert rows(env, "SELECT model FROM drafts") == [{"model": llm.HAIKU}]
+
+
+def test_regeneration_keeps_the_picked_model(env, monkeypatch):
+    fakes = Fakes(monkeypatch)
+    picks = iter([llm.HAIKU, llm.SONNET])
+    monkeypatch.setattr(run, "draft_model", lambda: next(picks))
+    fakes.draft_body = "We are 42x faster: {code} {link}"
+    run.main(["--only", "seed"])
+    assert fakes.calls[2:] == [llm.HAIKU, llm.HAIKU]

@@ -1,4 +1,4 @@
-"""Blind rating set: N of our email drafts plus a plain template for the same people, shuffled.
+"""Blind rating set: N email drafts per draft model plus N plain templates for some of the same people, shuffled.
 
     python pipeline/export_blind.py N   # writes blind_eval.csv (give to raters) and blind_key.csv (keep)
 
@@ -31,20 +31,28 @@ def export(conn, n, folder):
     if key_path.exists():
         raise SystemExit(f"{key_path} exists: move the previous evaluation away first")
     drafts = conn.execute(
-        "SELECT d.subject, d.body, l.token, l.login, p.name FROM drafts d JOIN leads l ON l.id=d.lead_id"
+        "SELECT d.model, d.subject, d.body, l.token, l.login, p.name FROM drafts d JOIN leads l ON l.id=d.lead_id"
         " LEFT JOIN people p ON p.login=l.login WHERE d.channel='email' AND d.edited=0 ORDER BY d.id").fetchall()
-    if not drafts:
-        raise SystemExit("no unedited email drafts yet")
-    items = []
-    for d in random.sample(drafts, min(n, len(drafts))):
-        # raters may click: /r/preview redirects without logging a click on a real lead
+    if not drafts or n < 1:
+        raise SystemExit("nothing to export: N must be positive and there must be unedited email drafts")
+    by_model = {}
+    for d in drafts:
+        by_model.setdefault(d["model"] or "unknown", []).append(d)
+    size = min(n, *(len(group) for group in by_model.values()))  # equal parts: the rarest model sets the size
+    picked = [(model, d) for model, group in by_model.items() for d in random.sample(group, size)]
+
+    def link_of(d):
+        """The draft's tracking link, pointed at /r/preview: raters may click, no real lead gets the click."""
         own = f"/r/{d['token']}"
         found = re.search(r"https?://[^\s)\"]*" + re.escape(own), d["body"])
         base = os.environ.get("PUBLIC_BASE_URL") or "http://localhost:3000"
-        link = (found[0] if found else base.rstrip("/") + own).replace(own, "/r/preview")
-        items.append((f"Subject: {d['subject']}\n\n{d['body'].replace(own, '/r/preview')}", "ours"))
+        return (found[0] if found else base.rstrip("/") + own).replace(own, "/r/preview")
+
+    items = [(f"Subject: {d['subject']}\n\n{d['body'].replace('/r/' + d['token'], '/r/preview')}", model)
+             for model, d in picked]
+    for _, d in random.sample(picked, size):
         first_name = ((d["name"] or "").split() or [d["login"]])[0]
-        items.append((BASELINE.format(first_name=first_name, link=link), "baseline"))
+        items.append((BASELINE.format(first_name=first_name, link=link_of(d)), "baseline"))
     random.shuffle(items)
     for path, header, column in ((eval_path, "text", 0), (key_path, "variant", 1)):
         with open(path, "w", encoding="utf-8-sig", newline="") as file:
@@ -56,7 +64,7 @@ def export(conn, n, folder):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("n", type=int, help="how many of our drafts to include")
+    parser.add_argument("n", type=int, help="texts per variant (each draft model and the baseline)")
     args = parser.parse_args()
     run.load_env()
     print(f"wrote {export(db.connect(), args.n, '.')} texts to blind_eval.csv, answers in blind_key.csv")

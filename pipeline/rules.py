@@ -139,7 +139,7 @@ def code_queries(cfg):
 # --- filter ---
 
 def is_bot(login, kind=None):
-    return kind == "Bot" or login.endswith("[bot]") or login.lower() in ("dependabot", "renovate", "renovate-bot")
+    return kind == "Bot" or login.endswith("[bot]") or login.lower() in ("dependabot", "renovate", "renovate-bot", "web-flow", "claude", "copilot")
 
 
 def repo_blocked(repo, cfg, now, seed=False):

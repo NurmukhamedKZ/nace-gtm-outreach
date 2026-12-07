@@ -108,7 +108,9 @@ def decode(content):
 def sources_for(cfg, signals):
     """The real text behind the best signals: diff, file, issue or README."""
     sources = []
-    for signal in signals[:3]:
+    for signal in signals[:8]:
+        if len(sources) >= 3:
+            break
         repo, kind, ref = signal["repo"], signal["kind"], signal["ref"]
         if kind == "pr":
             files = github.get(f"/repos/{repo}/pulls/{ref[1:]}/files", {"per_page": 100})
@@ -130,6 +132,8 @@ def sources_for(cfg, signals):
 
 def extract_evidence(cfg, product, signals):
     sources = sources_for(cfg, signals)
+    if not sources:
+        return []
     blocks = "\n\n".join(f"SOURCE s{i} ({s['file']}):\n" + "\n".join(x for _, x in s["lines"])
                          for i, s in enumerate(sources, 1))
     prompt = (f"Find 1-3 facts in the SOURCES showing that this developer's code has this problem: "
@@ -180,7 +184,7 @@ def process_lead(conn, cfg, login, signals, group, repo, now):
     lead = conn.execute("SELECT * FROM leads WHERE login=?", (login,)).fetchone()
     person = enrich(conn, login, now)
     best = group["best"]
-    signals = [best] + [s for s in signals if s is not best]
+    signals = sorted(signals, key=lambda s: (s is best, rules.WEIGHT[s["strength"]], s["updated_at"] or ""), reverse=True)
     result = {}
 
     def finish(status, skip_reason=None):

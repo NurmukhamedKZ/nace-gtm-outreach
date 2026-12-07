@@ -58,6 +58,7 @@ def test_bots():
     assert rules.is_bot("copilot", "Bot")
     assert not rules.is_bot("alice", "User")
     assert not rules.is_bot("talbot")
+    assert rules.is_bot("web-flow", "User")
 
 
 def test_suppression_and_recent_contact(conn):
@@ -214,6 +215,18 @@ def test_check_draft():
     _, problems = rules.check_draft("no link here", [], evidence, facts, link, "email")
     assert len(problems) == 1
     assert rules.check_draft("no link here", [], evidence, facts, link, "github")[1] == []
+
+
+def test_evidence_looks_past_signals_without_code(monkeypatch):
+    def get(path, params=None, accept=None):
+        name = "x.py" if "/pulls/4/" in path else "tests/test_x.py"
+        return [{"filename": name, "blob_url": "https://github.com/a/b/blob/s/x.py", "patch": "@@ -0,0 +1 @@\n+r = Router(b)"}]
+
+    monkeypatch.setattr(github, "get", get)
+    monkeypatch.setattr(llm, "chat", lambda *a: pytest.fail("no sources, no model call"))
+    signals = [sig(kind="pr", ref=f"#{n}", repo="a/b", url="u", snippet="s") for n in range(1, 5)]
+    assert [s["file"] for s in run.sources_for(CFG, signals)] == ["x.py"]
+    assert run.extract_evidence(CFG, "router", signals[:3]) == []
 
 
 # --- rate limits ---

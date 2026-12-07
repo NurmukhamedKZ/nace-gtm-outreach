@@ -70,6 +70,7 @@ npm --prefix web test
 
 ## Прод
 
+- **Сейчас:** GitHub Actions не запускает задания из-за блокировки аккаунта по биллингу, поэтому пайплайн раз в 3 часа гоняет локальный цикл `scripts/local-cron.sh` (компьютер не должен засыпать). Когда блокировку снимут, остановите цикл, иначе прогоны задвоятся.
 - **Пайплайн:** GitHub Actions. Secrets: `OPENROUTER_API_KEY`, `NACE_API_KEY`, `DATABASE_URL`, `DATABASE_AUTH_TOKEN`, `PUBLIC_BASE_URL`, `GH_SEARCH_TOKEN`. Запуск вручную: `gh workflow run pipeline`. Остановить cron: `gh workflow disable pipeline`.
 - **Дашборд:** `vercel deploy --prod` из корня репозитория (Root Directory проекта — `web/`, в деплой попадают только `web/` и `pipeline/facts.yaml`).
 

@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import httpx
+import libsql
 import pytest
 
 import db
@@ -27,9 +28,12 @@ def repo(**kw):
             "fork": 0, "archived": 0, "pushed_at": ago(1)} | kw
 
 
-@pytest.fixture
-def conn(tmp_path):
-    return db.connect(f"file:{tmp_path}/t.db")
+@pytest.fixture(params=["sqlite3", "libsql"])
+def conn(tmp_path, request):
+    """Every database test runs on both drivers: Turso goes through the libsql adapter."""
+    if request.param == "sqlite3":
+        return db.connect(f"file:{tmp_path}/t.db")
+    return db.setup(db.Turso(libsql.connect(f"{tmp_path}/t.db")))
 
 
 # --- filter ---
@@ -331,9 +335,11 @@ def rows(tmp_path, sql):
     return [dict(r) for r in db.connect(f"file:{tmp_path}/t.db").execute(sql)]
 
 
-@pytest.fixture
-def env(tmp_path, monkeypatch):
+@pytest.fixture(params=["sqlite3", "libsql"])
+def env(tmp_path, monkeypatch, request):
     monkeypatch.setenv("DATABASE_URL", f"file:{tmp_path}/t.db")
+    if request.param == "libsql":
+        monkeypatch.setattr(db, "connect", lambda url=None: db.setup(db.Turso(libsql.connect(f"{tmp_path}/t.db"))))
     monkeypatch.delenv("PUBLIC_BASE_URL", raising=False)
     return tmp_path
 
@@ -407,7 +413,9 @@ def test_one_failing_lead_stays_new_and_keeps_its_cost(env, monkeypatch):
 
 def test_suppressed_email_never_reaches_a_model(env, monkeypatch):
     fakes = Fakes(monkeypatch)
-    db.connect(f"file:{env}/t.db").execute("INSERT INTO suppression VALUES ('acme.io','domain',NULL)").connection.commit()
+    setup = db.connect(f"file:{env}/t.db")
+    setup.execute("INSERT INTO suppression VALUES ('acme.io','domain',NULL)")
+    setup.commit()
     run.main(["--only", "seed"])
     assert fakes.calls == []
     [lead] = rows(env, "SELECT * FROM leads")
@@ -448,7 +456,9 @@ def test_maintainers_and_vendor_staff_are_not_leads(env, monkeypatch):
     assert fakes.calls == []
 
     fakes.association, fakes.profile_email = "CONTRIBUTOR", "alice@berri.ai"
-    db.connect(f"file:{env}/t.db").execute("DELETE FROM cursors").connection.commit()
+    setup = db.connect(f"file:{env}/t.db")
+    setup.execute("DELETE FROM cursors")
+    setup.commit()
     run.main(["--only", "seed"])
     assert fakes.calls == []
     assert json.loads(rows(env, "SELECT drex_raw FROM leads")[0]["drex_raw"])["skip_reason"] == "vendor_staff"
@@ -586,3 +596,16 @@ def test_model_api_errors(monkeypatch, status, error):
     with pytest.raises(error) as caught:
         llm.post("https://x", "k", {})
     assert type(caught.value) is error
+
+
+def test_libsql_rows_behave_like_sqlite_rows(tmp_path):
+    conn = db.setup(db.Turso(libsql.connect(f"{tmp_path}/t.db")))
+    conn.execute("INSERT INTO suppression VALUES (:value,:kind,:reason)",
+                 {"reason": "r:x", "kind": "login", "value": "a", "unused": 1})
+    row = conn.execute("SELECT * FROM suppression WHERE value=:value", {"value": "a"}).fetchone()
+    assert (row[0], row["kind"], dict(row)["reason"]) == ("a", "login", "r:x")
+    assert [r["value"] for r in conn.execute("SELECT value FROM suppression")] == ["a"]
+    assert dict(conn.execute("SELECT value, kind FROM suppression").fetchall()) == {"a": "login"}
+    assert conn.execute("SELECT 1 FROM suppression WHERE value='nobody'").fetchone() is None
+    conn.rollback()
+    assert db.count(conn, "suppression") == 0

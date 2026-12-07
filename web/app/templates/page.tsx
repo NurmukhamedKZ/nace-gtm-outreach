@@ -60,8 +60,8 @@ export default async function Templates({ searchParams }: { searchParams: Promis
               <button className="btn" name="id" value={t.id}>{t.active ? 'Disable' : 'Enable'}</button>
               <span className="ml-2 text-ink-subtle">{t.active ? 'Used by the pipeline.' : 'Off: the pipeline ignores it.'}</span>
             </form>
-            <section>
-              <h2>Preview of the saved prompt</h2>
+            <details open={sp.lead !== undefined}>
+              <summary className="btn mb-2 list-none">Preview</summary>
               {lead ? (
                 <>
                   <form className="mb-2 flex gap-2">
@@ -69,14 +69,14 @@ export default async function Templates({ searchParams }: { searchParams: Promis
                     <select key={lead.id} name="lead" aria-label="Lead" defaultValue={lead.id} className="field">
                       {matching.map((l) => <option key={l.id} value={l.id}>{l.login} · {l.product} · {l.repo}</option>)}
                     </select>
-                    <button className="btn">Preview</button>
+                    <button className="btn">Show</button>
                   </form>
                   <pre className="code">{preview}</pre>
                 </>
               ) : (
                 <p className="text-ink-subtle">No leads for this product yet.</p>
               )}
-            </section>
+            </details>
           </>
         )}
       </div>

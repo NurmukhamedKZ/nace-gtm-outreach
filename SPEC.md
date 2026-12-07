@@ -73,14 +73,14 @@ web/             Next.js
 
 ## Drex: выбор продукта
 
-Запрос `POST https://console.nace.ai/v1/systemone`:
+Запрос `POST https://console.nace.ai/v1/systemone` (поля по console.nace.ai/docs: choice → `criteria`, noul → `instructions`):
 
 ```json
 {
   "model": "drex-latest",
   "state": "<repo description + сработавшие сигналы + фрагменты кода>",
   "questions": {
-    "product": {"type": "choice", "options": {
+    "product": {"type": "choice", "criteria": {
       "drex": "LLM used to pick among fixed labels/options (classification, judge, guardrail, tool choice)",
       "router": "Requests routed between models, hard-coded model, fallback/retry logic",
       "browser": "Agent controls a browser or screen and picks next action",
@@ -89,7 +89,7 @@ web/             Next.js
       "finance": "Fraud, credit, AML, reconciliation decisions",
       "none": "No real decision problem here"
     }},
-    "worth_contacting": {"type": "noul", "question": "Is this an active, real project (not a tutorial or toy) where switching would matter?"}
+    "worth_contacting": {"type": "noul", "instructions": "Is this an active, real project (not a tutorial or toy) where switching would matter?"}
   }
 }
 ```

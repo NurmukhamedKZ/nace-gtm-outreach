@@ -62,9 +62,10 @@ test('safeUrl allows only http(s)', () => {
   assert.equal(safeUrl(null), undefined)
 })
 
-test('nextRunAt: cron 0 */6 UTC', () => {
+test('nextRunAt: cron 0 */3 UTC', () => {
   assert.equal(nextRunAt(new Date('2026-12-07T05:59:00Z')), '2026-12-07 06:00 UTC')
-  assert.equal(nextRunAt(new Date('2026-12-07T18:00:00Z')), '2026-12-08 00:00 UTC')
+  assert.equal(nextRunAt(new Date('2026-12-07T06:00:00Z')), '2026-12-07 09:00 UTC')
+  assert.equal(nextRunAt(new Date('2026-12-07T21:00:00Z')), '2026-12-08 00:00 UTC')
 })
 
 test('basic auth', () => {

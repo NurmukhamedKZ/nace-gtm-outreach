@@ -15,7 +15,7 @@
 ## Архитектура
 
 ```
-GitHub Actions (cron 0 */6 * * *)
+GitHub Actions (cron 0 */3 * * *)
   └─ pipeline/run.py
        discover → filter → enrich → score(Drex) → evidence(Haiku) → draft(Sonnet)
                                    │
@@ -32,7 +32,7 @@ Vercel: web/ (Next.js App Router)
 | `pipeline/facts.yaml` | единственный источник цифр о Nace для черновиков |
 | `db/schema.sql` | схема, общая для пайплайна и дашборда |
 | `web/` | дашборд (см. [`web/README.md`](web/README.md)) |
-| `.github/workflows/pipeline.yml` | запуск каждые 6 часов и вручную |
+| `.github/workflows/pipeline.yml` | запуск каждые 3 часа и вручную |
 
 ## Локальный запуск
 

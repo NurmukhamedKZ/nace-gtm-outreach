@@ -23,7 +23,7 @@ function Stat({ title, value, note }: { title: string; value: string; note: stri
 }
 
 export default async function Insights() {
-  const [[f], labels, reasons, [cost], products, signals, runs] = await Promise.all([
+  const [[f], labels, reasons, [cost], products, signals, runs, models] = await Promise.all([
     all<Record<string, number>>(`SELECT
       (SELECT count(*) FROM signals) signals,
       (SELECT count(*) FROM leads) leads,
@@ -49,6 +49,10 @@ export default async function Insights() {
       "SELECT product, sum(strength='S') S, sum(strength='M') M, sum(strength='W') W FROM signals GROUP BY product ORDER BY count(*) DESC"),
     all<{ id: number; started_at: string; finished_at: string | null; stats: string | null; cost_usd: number; error: string | null }>(
       'SELECT * FROM pipeline_runs ORDER BY started_at DESC LIMIT 30'),
+    all<{ model: string; drafted: number; cost: number; approved: number; rejected: number; edited: number }>(
+      `SELECT coalesce(d.model,'—') model, count(*) drafted, avg(d.cost_usd) cost, sum(${HAS('approved')}) approved,
+         sum(l.status='rejected') rejected, sum(d.edited) edited
+       FROM drafts d JOIN leads l ON l.id=d.lead_id GROUP BY 1 ORDER BY 1`),
   ])
 
   const funnel: [string, number, string?][] = [
@@ -124,6 +128,22 @@ export default async function Insights() {
         <Stat title="Time per lead" value={cost.n ? `${avgSec.toFixed(1)} s` : '—'} note={`model calls only, ${((cost.latency ?? 0) / 60000).toFixed(1)} min in total`} />
         <Stat title="Manual equivalent" value={`${((f.drafted * MANUAL_MIN) / 60).toFixed(1)} h`} note={`${f.drafted} drafted × ~${MANUAL_MIN} min by hand`} />
         <Stat title="Speed-up" value={draftSec ? `×${Math.round((MANUAL_MIN * 60) / draftSec)}` : '—'} note={`~${MANUAL_MIN} min by hand vs ${draftSec.toFixed(1)} s per draft, all included`} />
+      </section>
+
+      <section>
+        <h2>Draft model A/B</h2>
+        {models.length === 0 && <p className="text-zinc-500">No drafts yet.</p>}
+        <table>
+          <thead><tr><th>model</th><th>drafts</th><th>generation cost per draft</th><th>approved</th><th>rejected</th><th>edited</th></tr></thead>
+          <tbody>
+            {models.map((m) => (
+              <tr key={m.model} className="font-mono">
+                <td>{m.model}</td><td>{m.drafted}</td><td>${m.cost.toFixed(4)}</td>
+                <td>{pct(m.approved, m.drafted)} ({m.approved})</td><td>{pct(m.rejected, m.drafted)} ({m.rejected})</td><td>{pct(m.edited, m.drafted)} ({m.edited})</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </section>
 
       <section>

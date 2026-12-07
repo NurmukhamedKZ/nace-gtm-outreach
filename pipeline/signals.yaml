@@ -1,0 +1,60 @@
+# Signal catalog (SPEC.md table). strong = dependency names, medium = code patterns,
+# weak = phrases in issue text, files = file paths that are a medium signal by themselves.
+# Matching is smart-case: a pattern with a capital letter is case-sensitive.
+
+seed_repos: [BerriAI/litellm, infiniflow/ragflow, ClickHouse/ClickHouse]
+
+# Excluded when found in a repo name or description.
+negative: [tutorial, course, homework, awesome-, example, demo]
+
+# Nace, competitors and the owners of the source packages (seed_repos are exempt).
+exclude_owners: [nace-ai, naceai, typesafe-ai, Not-Diamond, withmartian, OpenRouterTeam, Portkey-AI,
+                 BerriAI, lm-sys, aurelio-labs, browser-use, run-llama, docling-project,
+                 langchain-ai, instructor-ai, dottxt-ai, guidance-ai, browserbase, Skyvern-AI, tinyfish-io,
+                 confident-ai, explodinggradients, promptfoo, truera, guardrails-ai, protectai, stanfordnlp,
+                 PrefectHQ, crewAIInc, huggingface, Unstructured-IO, ollama, vllm-project, chroma-core,
+                 cohere-ai, AnswerDotAI]
+
+products:
+  drex:
+    strong: [instructor, outlines, guidance, marvin, dspy, setfit, transformers,
+             '@typesafe-ai/sdk', deepeval, ragas, promptfoo, trulens,
+             guardrails-ai, nemoguardrails, llm-guard, langgraph, crewai, autogen, smolagents]
+    medium: ['Literal[', generate.choice, 'select(', logprobs=True, logit_bias, respond with only,
+             classify the following, answer yes or no, zero-shot-classification,
+             TYPESAFE_BASE_URL, TYPESAFE_API_KEY, rate on a scale of, llm-rubric,
+             which response is better, llama-guard, moderations.create,
+             'bind_tools(', tool_choice=, if intent ==]
+    weak: [inconsistent labels, failed to parse JSON, Jev, TypeSafe, judge is expensive,
+           jailbreak, moderation latency, agent picks wrong tool]
+  router:
+    strong: [litellm, routellm, notdiamond, semantic-router, portkey-ai]
+    medium: ['Router(', fallbacks=, except RateLimitError, 'model="gpt-', 'model="claude-']
+    weak: [rate limit, too expensive, latency, provider outage]
+    stargazers_of: [lm-sys/RouteLLM, aurelio-labs/semantic-router]
+  browser:
+    strong: [browser-use, '@browserbasehq/stagehand', skyvern, agentql, browserbase, '@playwright/mcp']
+    medium: [computer_20, pyautogui, 'page.screenshot(']
+    weak: [clicks wrong element, too slow per step]
+    stargazers_of: [browser-use/browser-use]
+  docs:
+    strong: [llama-parse, unstructured, docling, marker-pdf, pymupdf4llm, azure-ai-documentintelligence,
+             azure-ai-formrecognizer, amazon-textract, google-cloud-documentai, pytesseract]
+    medium: [extract the following fields, parse_invoice, extract_invoice, parse_receipt, kyc]
+    weak: [tables broken, OCR errors]
+    stargazers_of: [run-llama/llama_cloud_services, docling-project/docling]
+  search:
+    strong: [llama-index, langchain, chromadb, faiss-cpu, cohere, FlagEmbedding, rerankers, ragatouille]
+    medium: [VectorStoreIndex.from_documents, 'CrossEncoder(', RetrievalQA]
+    weak: [bad retrieval, irrelevant chunks]
+  finance:
+    strong: [plaid, sec-edgar-downloader, finbert, python-quickbooks, xero-python]
+    medium: [fraud, aml, credit_score, reconciliation]
+    weak: [false positives in fraud]
+  drex_open:
+    strong: [ollama, llama-cpp-python, vllm]
+    medium: [.gguf]
+    files: [Modelfile]
+    weak: [on-prem, air-gapped]
+  mcp:
+    files: [.mcp.json, AGENTS.md, CLAUDE.md, .cursor/rules]

@@ -1,0 +1,15 @@
+{
+  "model": "drex-max-v1.2",
+  "answers": {
+    "product": {
+      "type": "choice",
+      "choice": "router",
+      "confidence": 0.81,
+      "probabilities": {"drex": 0.08, "router": 0.84, "browser": 0.01, "docs": 0.01, "search": 0.02, "finance": 0.01, "none": 0.03}
+    },
+    "worth_contacting": {"type": "noul", "noul": 0.93, "confidence": 0.93}
+  },
+  "usage": {"input_tokens": 500, "output_tokens": 212},
+  "evaluation_time_ms": 142.6,
+  "request_id": "req_00000000000000000000000000000000"
+}

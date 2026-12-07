@@ -17,6 +17,8 @@ MANIFEST = re.compile(r"(requirements[^/]*\.txt|[^/]*\.toml|package\.json|setup\
 NOT_CODE = re.compile(r"(\.(md|mdx|rst|txt|lock|svg|snap|sql|reference|csv|tsv)|-lock\.(json|yaml)|\.min\.js)$")
 
 
+# generated, copied or sample files: a dependency listed there is not the project's own
+ARTIFACT = re.compile(r"(^|/)(reports|benchmarks|fixtures|testdata|vendor|node_modules)/", re.I)
 TEST_FILE = re.compile(r"(^|/)(tests?|__tests__|spec)/|(^|/)test_|_test\.\w+$|\.(test|spec)\.\w+$")
 
 
@@ -110,7 +112,7 @@ def scan_files(cfg, files, own=None):
     code, added = [], []
     for f in files:
         path = f["filename"]
-        if TEST_FILE.search(path):
+        if TEST_FILE.search(path) or ARTIFACT.search(path):
             continue
         code += [(match_line(cfg, path, text, own), path, number, text)
                  for number, text in added_lines(f.get("patch"))]

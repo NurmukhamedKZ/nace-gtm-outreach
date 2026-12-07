@@ -1,0 +1,102 @@
+# Архитектура Part 1: GitHub → Nace outreach engine
+
+Пайплайн только читает GitHub и пишет черновики в базу. Модели вызываются по каскаду от дешёвой к дорогой, и до Sonnet доходят только лиды, которых пропустил Drex. Человек остаётся на каждом выходе наружу: дашборд ничего не отправляет сам, а клик по ссылке `/r/<token>` замыкает атрибуцию.
+
+## 1. Компоненты
+
+```mermaid
+flowchart LR
+    subgraph GH["GitHub (только чтение)"]
+        SRC[("Публичные репо:<br/>PR, issues, код,<br/>зависимости, stargazers")]
+        CRON["GitHub Actions<br/>cron каждые 3 ч"]
+    end
+
+    subgraph PIPE["pipeline/ (Python)"]
+        CFG["signals.yaml — что искать<br/>facts.yaml — единственный<br/>источник цифр о Nace"]
+        RUN["run.py<br/>discover → filter → enrich<br/>→ score → evidence → draft"]
+    end
+
+    subgraph AI["Модели"]
+        DREX["Nace Drex API<br/>/v1/systemone<br/>выбор продукта + fit"]
+        HAIKU["OpenRouter · Haiku<br/>доказательства из кода"]
+        SONNET["OpenRouter · Sonnet<br/>текст письма"]
+    end
+
+    DB[("Turso (SQLite в облаке)<br/>repos · people · signals · leads<br/>drafts · templates · events<br/>suppression · settings")]
+
+    subgraph WEB["web/ (Next.js на Vercel, пароль)"]
+        INBOX["Inbox — ревью черновиков"]
+        LEADS["Leads — все лиды, Outbox"]
+        INS["Insights — воронка,<br/>precision, цена лида"]
+        TPL["Templates — промпты"]
+        R["/r/[token] — без пароля"]
+    end
+
+    CRON --> RUN
+    CFG --> RUN
+    RUN -->|"GET / GraphQL query"| SRC
+    RUN --> DREX & HAIKU & SONNET
+    RUN <-->|"пишет лидов и черновики,<br/>читает шаблоны и suppression"| DB
+    INBOX & LEADS & INS & TPL <--> DB
+    TEAM(["Growth-команда"]) --> INBOX
+    INBOX -->|"LIVE: открыть Gmail / issue<br/>с готовым текстом"| TEAM
+    TEAM -->|"отправляет вручную"| DEV(["Разработчик-лид"])
+    DEV -->|"клик по ссылке"| R
+    R -->|"событие click"| DB
+    R -->|"302"| NACE["console.nace.ai/invite<br/>(реферальная ссылка, $5)"]
+```
+
+## 2. Путь одного лида: от кода на GitHub до клика
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as Cron (Actions)
+    participant P as run.py
+    participant G as GitHub API
+    participant D as Drex
+    participant H as Haiku
+    participant S as Sonnet
+    participant DB as Turso
+    participant U as Growth-команда (Inbox)
+    participant L as Лид
+
+    C->>P: запуск каждые 3 ч
+    P->>DB: курсоры: что уже обработано
+    P->>G: поиск по коду (litellm в requirements,<br/>"respond with only", TYPESAFE_BASE_URL…)<br/>+ свежие PR/issues seed-репо + stargazers
+    G-->>P: файлы, строки, авторы
+    P->>DB: upsert сигналов (S/M/W), без дублей
+    Note over P: filter: форки, архив, >60 дн,<br/>туториалы, боты, сотрудники вендора,<br/>suppression, контакт <90 дн
+    P->>G: профиль: имя, компания, email
+    P->>D: state = репо + сигналы + код<br/>Q1 choice: какой продукт Nace?<br/>Q2 noul: стоит ли писать?
+    D-->>P: probabilities (~180 мс)
+    Note over P: score = сила сигналов × drex_fit<br/>× свежесть × охват<br/>none или fit < 0.35 → skipped
+    P->>H: сниппеты + файл/дифф
+    H-->>P: 1–3 evidence {file, line, quote, url}
+    P->>DB: активный шаблон (продукт × канал)
+    P->>S: шаблон + EVIDENCE + FACTS + ссылка /r/token
+    S-->>P: {subject, body, claims}
+    Note over P: проверка: claim = подстрока body,<br/>цифры только из FACTS/EVIDENCE,<br/>иначе 1 перегенерация
+    P->>DB: lead = drafted, cost, latency
+    U->>DB: Inbox: j/k, a (approve), r (reject + причина),<br/>1/0 (метка для precision)
+    Note over U: DRY-RUN: «Mark sent (dry-run)»<br/>LIVE: открыть Gmail → отправить руками
+    U-->>L: письмо со ссылкой на его строку кода
+    L->>DB: клик /r/token → событие click
+    DB-->>L: 302 на реферальную ссылку Nace
+```
+
+## Где что в коде
+
+| Шаг | Файл |
+|---|---|
+| Оркестрация и CLI | `pipeline/run.py` |
+| GitHub API, лимиты | `pipeline/github.py` |
+| Drex | `pipeline/drex.py` |
+| OpenRouter | `pipeline/llm.py` |
+| Фильтры, скоринг, проверка claims | `pipeline/rules.py` |
+| БД (SQLite / Turso) | `pipeline/db.py`, схема `db/schema.sql` |
+| Каталог сигналов | `pipeline/signals.yaml` |
+| Цифры о Nace | `pipeline/facts.yaml` |
+| Метрики и слепая оценка | `pipeline/metrics.py`, `pipeline/export_blind.py` |
+| Дашборд | `web/app/` (Inbox `/`, `/leads`, `/insights`, `/templates`, `/r/[token]`) |
+| Cron | `.github/workflows/pipeline.yml` |

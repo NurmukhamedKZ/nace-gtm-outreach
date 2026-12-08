@@ -479,8 +479,8 @@ def check_draft(body, claims, evidence, facts, link, channel_):
         problems.append("never mention the evidence ids (e1, e2): name the file or quote the line instead")
     if re.search(r"#1(?!\d)", text):
         problems.append('never claim "#1"')
-    if channel_ == "email" and (tracking != 1 or code != 1 or foreign):
-        problems.append("the body needs exactly two links: LINK once and one EVIDENCE url, copied as is")
+    if channel_ == "email" and (tracking > 1 or code != 1 or foreign):  # an ask for a pull request carries no LINK
+        problems.append("the body needs one EVIDENCE url, copied as is, and LINK at most once")
     if channel_ == "github" and (tracking or code or foreign):
         problems.append("a GitHub comment must not contain links")
     return kept, problems

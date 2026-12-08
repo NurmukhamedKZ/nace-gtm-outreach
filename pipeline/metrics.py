@@ -41,8 +41,8 @@ def collect(conn):
 
     # same rule as web/lib/logic.ts confusion(): fit = product is not 'none' and drex_fit >= the threshold
     confusion = dict.fromkeys(("tp", "fp", "fn", "tn", "n", "unreachable"), 0)
-    for r in rows("SELECT status, human_label, product, drex_fit, drex_raw FROM leads WHERE human_label IS NOT NULL"
-                  " AND product IS NOT NULL AND drex_fit IS NOT NULL"):
+    for r in rows("SELECT status, human_label, product, drex_fit, drex_raw FROM leads l WHERE human_label IS NOT NULL"
+                  f" AND product IS NOT NULL AND drex_fit IS NOT NULL AND {CLIENT}"):
         fit = r["product"] != "none" and r["drex_fit"] >= rules.threshold(json.loads(r["drex_raw"] or "{}"))
         confusion[("tp" if r["human_label"] else "fp") if fit else ("fn" if r["human_label"] else "tn")] += 1
         confusion["n"] += 1

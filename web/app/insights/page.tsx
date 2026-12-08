@@ -40,7 +40,7 @@ export default async function Insights() {
       ${distinct('click')} click,
       ${distinct('reply')} reply,
       (SELECT count(*) FROM leads l WHERE ${HAS_DRAFT} AND EXISTS (SELECT 1 FROM drafts d WHERE d.lead_id=l.id AND d.edited=1)) edited`),
-    all<Parameters<typeof confusion>[0][number]>('SELECT status, human_label, product, drex_fit, drex_raw FROM leads WHERE human_label IS NOT NULL'),
+    all<Parameters<typeof confusion>[0][number]>(`SELECT status, human_label, product, drex_fit, drex_raw FROM leads l WHERE human_label IS NOT NULL AND ${CLIENT}`),
     all<{ reject_reason: string; n: number }>(`SELECT coalesce(reject_reason,'other') reject_reason, count(*) n FROM leads l WHERE status='rejected' AND ${CLIENT} GROUP BY 1 ORDER BY n DESC`),
     all<{ cost: number | null; latency: number | null; n: number }>(
       "SELECT sum(cost_usd) cost, sum(latency_ms) latency, count(*) FILTER (WHERE status<>'new') n FROM leads"),

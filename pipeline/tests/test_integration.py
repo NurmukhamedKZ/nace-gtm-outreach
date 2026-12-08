@@ -115,13 +115,16 @@ def test_a_tool_gets_one_issue_and_needs_no_email(env, monkeypatch):
     assert "://" not in draft["body"]
     assert draft["body"].endswith("P.S. I'm working on a GTM project with Nace.")  # added when the model forgets
     assert "accept a PR" in hub.prompt and "maintainers of alice/gw" in hub.prompt
+    assert "having tried" not in hub.prompt  # the client wrapper allows "I tried Drex": not in a public issue
+    assert "Suggest adding Drex Router there" in hub.prompt  # the name, not the internal key
     assert json.loads(draft["evidence"])[0]["file"].endswith(".py")
 
 
-def test_a_link_in_the_issue_means_no_issue(env, monkeypatch):
+@pytest.mark.parametrize("link", ["https://nace.ai", "www.nace.ai", "[here](//nace.ai)"])
+def test_a_link_in_the_issue_means_no_issue(env, monkeypatch, link):
     hub = Hub(monkeypatch)
     conn, now = setup(env, hub, ["bob"])
-    hub.draft_body = ISSUE + " https://nace.ai"
+    hub.draft_body = f"{ISSUE} {link}"
     monkeypatch.setattr(drex, "ask", lambda state: answers(0.1))
     hub.accepts = 0.9
     [item], _ = run.build_leads(conn, set(), set(), now)
@@ -181,6 +184,85 @@ def test_the_backfill_moves_only_integrators_and_rescore_leaves_them_alone(env, 
     assert "group" not in snapshot()["plain"]["drex_raw"]  # rescore never creates integrators
 
 
+def test_the_issue_notifies_nobody(env, monkeypatch):
+    hub = Hub(monkeypatch)
+    conn, now = setup(env, hub, ["bob"])
+    hub.draft_body = "cc @octocat, package.json lists @playwright/mcp and `@scope/x`, mail a@b.io"
+    [item], _ = run.build_leads(conn, set(), set(), now)
+    signals = item[1]
+    proposal, _ = run.propose(conn, CFG, "router", signals, "alice/gw", now)
+    assert proposal["draft"]["body"].startswith(
+        "cc `@octocat`, package.json lists `@playwright/mcp` and `@scope/x`, mail a@b.io")
+
+
+def test_only_code_in_the_repository_itself_can_be_cited(env, monkeypatch):
+    """An open PR is not merged, an issue is anyone's text, another repository is not theirs."""
+    hub = Hub(monkeypatch)
+    conn, now = setup(env, hub, [])
+    signals = [{"repo": "alice/gw", "kind": "pr", "ref": "#1"}, {"repo": "alice/gw", "kind": "issue", "ref": "#2"},
+               {"repo": "alice/gw", "kind": "stargazer", "ref": "o/r"}, {"repo": "other/x", "kind": "code", "ref": "a.py"}]
+    assert run.propose(conn, CFG, "router", signals, "alice/gw", now) == (None, "no_evidence")
+    assert hub.calls == []
+
+
+def test_a_suppressed_owner_gets_no_issue(env, monkeypatch):
+    hub = Hub(monkeypatch)
+    conn, now = setup(env, hub, ["bob"])
+    conn.execute("INSERT INTO suppression VALUES ('alice','login','x')")
+    conn.commit()
+    monkeypatch.setattr(drex, "ask", lambda state: answers(0.1))
+    hub.accepts = 0.9
+    [item], _ = run.build_leads(conn, set(), set(), now)
+    assert run.process_lead(conn, CFG, *item, now) == "skipped"
+    assert rows(env, "SELECT * FROM drafts") == []
+
+
+def test_an_excluded_owner_stays_on_the_client_path():
+    result = judged(0.1, 0.9)
+    assert run.integrator(CFG, result, "alice/gw")
+    assert not run.integrator(CFG, result, "BerriAI/litellm")  # a seed repository, so not disqualified earlier
+
+
+def test_one_proposal_per_repository_even_side_by_side(env, monkeypatch):
+    conn, now = setup(env, Hub(monkeypatch), [])
+    conn.execute("INSERT INTO leads (id,token,login,repo) VALUES (1,'a','a','alice/gw'), (2,'b','b','alice/gw')")
+    draft = {"subject": None, "body": "b", "claims": []}
+    args = ("github", None, draft, URL, [], "m", {"cost": 0, "ms": 0})
+    assert run.save_draft(conn, 1, now, *args)
+    assert not run.save_draft(conn, 2, now, *args)
+    thread = ("github", None, draft, "https://github.com/alice/gw/issues/5", [], "m", {"cost": 0, "ms": 0})
+    assert run.save_draft(conn, 1, now, *thread) and run.save_draft(conn, 2, now, *thread)  # comments are not limited
+
+
+def test_the_backfill_yields_to_the_dashboard_and_to_suppression(env, monkeypatch):
+    hub = Hub(monkeypatch)
+    conn, _ = setup(env, hub, ["bob", "cat"])
+    raw = json.dumps({"answers": {"uses_not_provides": {"noul": 0.1}}})
+    for n, login in ((1, "bob"), (2, "cat")):
+        conn.execute("INSERT INTO leads (id,token,login,repo,status,score,product,drex_fit,drex_raw) VALUES"
+                     " (?,?,?,'alice/gw','drafted',1,'router',0.7,?)", (n, login, login, raw))
+    conn.execute("INSERT INTO suppression VALUES ('cat','login','x')")
+    conn.commit()
+    monkeypatch.setenv("NACE_API_KEY", "test")
+    asked = []
+    monkeypatch.setattr(drex, "ask", lambda state: asked.append(state) or answers(0.1))
+    hub.accepts = 0.9
+    write = run.write_draft
+
+    def approved_meanwhile(*args, **kwargs):
+        other = db.connect(f"file:{env}/t.db")
+        other.execute("UPDATE leads SET status='approved' WHERE id=1")
+        other.commit()
+        return write(*args, **kwargs)
+
+    monkeypatch.setattr(run, "write_draft", approved_meanwhile)
+    run.main(["--integrations"])
+    assert len(asked) == 1  # the suppressed lead never reaches a model
+    assert rows(env, "SELECT * FROM drafts") == []
+    assert [(r["status"], r["drex_raw"]) for r in rows(env, "SELECT * FROM leads ORDER BY id")] == [
+        ("approved", raw), ("drafted", raw)]
+
+
 def test_the_backfill_needs_drex(env, monkeypatch):
     Hub(monkeypatch)
     monkeypatch.delenv("NACE_API_KEY", raising=False)
@@ -191,8 +273,8 @@ def test_the_backfill_needs_drex(env, monkeypatch):
 def test_metrics_do_not_count_integration_drafts(tmp_path):
     conn = db.connect(f"file:{tmp_path}/m.db")
     for n, raw in ((1, "{}"), (2, '{"group":"integration"}')):
-        conn.execute("INSERT INTO leads (id,token,login,repo,product,status,drex_raw,reject_reason) VALUES"
-                     " (?,?,?,'a/b','router','rejected',?,'bad_tone')", (n, f"t{n}", f"u{n}", raw))
+        conn.execute("INSERT INTO leads (id,token,login,repo,product,status,drex_raw,reject_reason,drex_fit,human_label)"
+                     " VALUES (?,?,?,'a/b','router','rejected',?,'bad_tone',0.9,1)", (n, f"t{n}", f"u{n}", raw))
         conn.execute("INSERT INTO drafts (lead_id,channel,body,model,edited,created_at) VALUES"
                      " (?,'email','b','m',1,'2099-01-01')", (n,))
         for kind in ("approved", "sent", "click", "reply"):
@@ -203,6 +285,7 @@ def test_metrics_do_not_count_integration_drafts(tmp_path):
     m = metrics.collect(conn)
     funnel = dict(m["funnel"])
     assert funnel["leads"] == 2
+    assert m["confusion"]["n"] == 1
     assert [funnel[k] for k in ("fit", "drafted", "approved", "sent", "click", "reply")] == [1] * 6
     assert (m["edited"], m["reasons"], m["models"][0]["drafted"]) == (1, [("bad_tone", 1)], 1)
     assert (m["products"][0]["drafted"], m["products"][0]["approved"]) == (1, 1)

@@ -12,6 +12,7 @@ import json
 import logging
 import os
 import random
+import re
 import secrets
 import sys
 from datetime import timedelta
@@ -33,6 +34,7 @@ PRODUCT_NAMES = {"drex": "Drex", "router": "Drex Router", "browser": "Drex for b
 INTEGRATION_PROMPT = """Write a short GitHub issue to the maintainers of an open-source tool that lets its users pick engines.
 Rules: max 120 words, plain English text. Name the file or dependency from EVIDENCE where engines, providers or backends are plugged in.
 Suggest adding {product} there as one more option, say in one sentence what it does (only from FACTS), and ask whether they would accept a PR.
+Describe only {product}: never borrow what FACTS say about another Nace product.
 No PR exists yet: never say or imply that the sender has written, prototyped, tested, used or integrated anything.
 No promotional tone: no superlatives, no comparison with other engines, no benchmarks, prices or free credits.
 End with: "P.S. I'm working on a GTM project with Nace." """
@@ -242,13 +244,14 @@ def draft_model():
     return random.choice(models or [llm.SONNET, llm.HAIKU])
 
 
-def write_draft(model, template, product, channel, person, evidence, link, note=""):
+def write_draft(model, template, product, channel, person, evidence, link, note="", tried=True):
     facts = yaml.safe_load((rules.ROOT / "pipeline/facts.yaml").read_text())
     prompt = (template["prompt"].replace("{product}", product).replace("{link}", link)  # same as the web preview
               + f'\n\n"{product}" above is an internal key: in the message call the product "{PRODUCT_NAMES[product]}".'
-              + "\nInvent nothing about the sender: no integrations or results. The only experience you may state is having tried"
-              + " the Drex decision model; never say or imply they tried any other product (Router, browser, documents,"
-              + " search, finance).\n"
+              + "\nInvent nothing about the sender: no integrations or results. "
+              + ("The only experience you may state is having tried the Drex decision model; never say or imply they"
+                 " tried any other product (Router, browser, documents, search, finance).\n" if tried else
+                 "State no experience with any product.\n")
               + "Say nothing about the code beyond what the quoted line shows: not what it does at run time, what it is"
                 " for or how the project uses it, unless the quote itself says so.\n"
               + note
@@ -278,24 +281,36 @@ def issue_url(full_name):
     return f"https://github.com/{full_name}/issues/new"
 
 
-def propose(conn, cfg, product, signals, full_name):
+def integrator(cfg, result, full_name):
+    """Drex calls it a tool with plug-in engines, and its owner is one we may write to (seed repositories pass
+    disqualified() without that check)."""
+    return drex.integration(result) and not rules.excluded_owner(cfg, full_name)
+
+
+def propose(conn, cfg, product, signals, full_name, now):
     """The issue offering a tool one more engine: (save_draft arguments, None) or (None, why not)."""
+    if db.blocked(conn, full_name.split("/")[0], None, now):  # the issue goes to the owner, not to the lead
+        return None, "suppressed"
     url = issue_url(full_name)
     if conn.execute("SELECT 1 FROM drafts WHERE lower(target_url)=lower(?)", (url,)).fetchone():
         return None, "duplicate_repo"  # one repository, one proposal
-    evidence = extract_evidence(cfg, product, [s for s in signals if s["repo"] == full_name], plug_in=True)
+    # only what is in the repository itself: an open PR is not merged, and an issue is anyone's text
+    own = [s for s in signals if s["repo"] == full_name and s["kind"] in ("code", "dependency", "contributor")]
+    evidence = extract_evidence(cfg, product, own, plug_in=True)
     if not evidence:
         return None, "no_evidence"
     model = draft_model()
     before = dict(llm.meter)
     # the link is not offered to the model, it is only what check_draft looks for
     link = os.environ.get("PUBLIC_BASE_URL", "http://localhost:3000")
-    draft = write_draft(model, {"prompt": INTEGRATION_PROMPT}, product, "github",
-                        {"name": f"the maintainers of {full_name}"}, evidence, link)
-    if not draft["body"] or "://" in draft["body"]:
+    draft = write_draft(model, {"prompt": INTEGRATION_PROMPT.replace("{product}", PRODUCT_NAMES[product])}, product,
+                        "github", {"name": f"the maintainers of {full_name}"}, evidence, link, tried=False)
+    if not draft["body"] or re.search(r"://|\bwww\.|\]\(", draft["body"]):
         return None, "comment_not_relevant"
     if DISCLOSURE not in draft["body"]:
         draft["body"] += f"\n\nP.S. I'm working on a {DISCLOSURE}."
+    # a bare @name in an issue notifies that person; in backticks it does not
+    draft["body"] = re.sub(r"(?<![\w`])@[A-Za-z0-9][\w/-]*", r"`\g<0>`", draft["body"])
     return {"channel": "github", "template_id": None, "draft": draft, "target_url": url, "evidence": evidence,
             "model": model, "before": before}, None
 
@@ -397,7 +412,7 @@ def process_lead(conn, cfg, login, signals, group, repo, now):
     score, breakdown = score_of(group, drex_fit, person, repo)
     others = {s["product"] for s in signals} | \
              {k for k, p in result["answers"]["product"]["probabilities"].items() if p >= 0.1}
-    integration = drex.integration(result)
+    integration = integrator(cfg, result, repo["full_name"])
     if integration:
         result["group"] = "integration"
     channel = "github" if integration else rules.channel(best, repo["stars"])
@@ -407,7 +422,7 @@ def process_lead(conn, cfg, login, signals, group, repo, now):
                   lead["id"]))
     conn.commit()  # never hold the write lock across network calls: the dashboard writes too
     if integration:  # even when the client bar is passed too; an issue needs no email
-        proposal, reason = propose(conn, cfg, product, signals, repo["full_name"])
+        proposal, reason = propose(conn, cfg, product, signals, repo["full_name"], now)
         if proposal and db.blocked(conn, login, person["email"], now):
             return finish("skipped", "suppressed")
         if proposal and not save_draft(conn, lead["id"], now, **proposal):
@@ -619,10 +634,10 @@ def integrations(conn, args, stats):
             result, drex_fit, _ = judge(cfg, login, person, repo, signals, False, now)
             stats["checked"] += 1
             failed_in_a_row = 0
-            if drex_fit is None or not drex.integration(result):
+            if drex_fit is None or not integrator(cfg, result, repo["full_name"]):
                 continue
             product = result["answers"]["product"]["choice"]
-            proposal, reason = propose(conn, cfg, product, signals, repo["full_name"])
+            proposal, reason = propose(conn, cfg, product, signals, repo["full_name"], now)
             if reason and reason != "duplicate_repo":
                 log.info("lead %s: integrator, but %s", lead["id"], reason)
                 continue

@@ -151,6 +151,10 @@ test('SOURCE: the signal in the lead own repository, strongest, then latest', as
   await add('o/mine', 'W', '#2', '2026-12-08')
   await add('o/mine', 'M', '#3', '2026-12-01')
   await add('o/mine', 'M', '#4', '2026-12-05')
-  const [row] = await all<{ source: string }>(`SELECT ${SOURCE} FROM leads l WHERE l.id=910`)
-  assert.deepEqual(JSON.parse(row.source), { kind: 'pr', ref: '#4', url: 'u' })
+  const source = async () => JSON.parse((await all<{ source: string }>(`SELECT ${SOURCE} FROM leads l WHERE l.id=910`))[0].source)
+  assert.deepEqual(await source(), { kind: 'pr', ref: '#4', url: 'u', repo: null })
+  await add('o/mine', 'S', '#5', '2026-11-01')
+  assert.equal((await source()).ref, '#5') // strength before date
+  await db.execute("DELETE FROM signals WHERE login='src-user' AND repo='o/mine'")
+  assert.deepEqual(await source(), { kind: 'pr', ref: '#1', url: 'u', repo: 'o/other' }) // elsewhere, and says where
 })

@@ -167,6 +167,10 @@ test('sourceLabel: where the lead came from', () => {
   assert.equal(label('stargazer', 'o/r')?.text, 'Stargazer')
   assert.equal(sourceLabel('{"kind":"pr","ref":"#1","url":"javascript:alert(1)"}')?.url, undefined)
   for (const junk of [null, '', '{}', 'x']) assert.equal(sourceLabel(junk), undefined)
+  assert.equal(sourceLabel('{"kind":"pr","ref":"#7","repo":"other/x"}')?.text, 'PR #7 in other/x')
+  // the role already says "contributor": not twice
+  assert.equal(sourceLabel('{"kind":"contributor","ref":"bob"}', 'top contributor'), undefined)
+  assert.equal(sourceLabel('{"kind":"pr","ref":"#7"}', 'top contributor')?.text, 'PR #7')
 })
 
 test('roleLabel: owner from the names, the rest from drex_raw.role, never "maintainer"', () => {

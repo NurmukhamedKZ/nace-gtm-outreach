@@ -368,6 +368,8 @@ def test_an_unavailable_contributor_list_costs_nothing(monkeypatch):
     monkeypatch.setattr(github, "get", broken)
     run.CONTRIBUTORS.clear()
     assert run.role_of("ann", "o/r") is None
+    monkeypatch.setattr(github, "get", lambda path, params=None: contributors(("ann", 9)))
+    assert run.role_of("ann", "o/r")  # a passing error is not remembered
 
 
 def lead_with(conn, login, status, raw, repo="alice/gw"):
@@ -383,11 +385,15 @@ def test_roles_backfill_adds_one_key_to_the_queued_leads(env, monkeypatch):
     for login, status in (("ann", "drafted"), ("bob", "approved"), ("cat", "skipped"), ("eve", "drafted"),
                           ("alice", "drafted")):
         lead_with(conn, login, status, raw)
+    lead_with(conn, "dan", "drafted", None, repo="o/r")
+    monkeypatch.setattr(github, "get", lambda path, params=None: contributors(("ann", 9), ("bob", 8), ("cat", 7))
+                        if "alice" in path else contributors(("dan", 1)))
     run.main(["--roles"])
     got = {r["login"]: r for r in rows(env, "SELECT login, status, drex_raw, updated_at FROM leads")}
     assert json.loads(got["ann"]["drex_raw"]) == json.loads(raw) | {"role": {"rank": 1, "commits": 9}}
     assert json.loads(got["bob"]["drex_raw"])["role"] == {"rank": 2, "commits": 8}
     assert [got[x]["drex_raw"] for x in ("cat", "eve", "alice")] == [raw] * 3
+    assert json.loads(got["dan"]["drex_raw"]) == {"role": {"rank": 1, "commits": 1}}
     assert {r["updated_at"] for r in got.values()} == {"then"}
     assert rows(env, "SELECT * FROM pipeline_runs") == []
 

@@ -128,13 +128,14 @@ export function parseDrex(s: unknown) {
 const SOURCE_NAMES: Record<string, string> = { pr: 'PR', issue: 'Issue', dependency: 'Dependency', code: 'Code', contributor: 'Contributor', stargazer: 'Stargazer' }
 
 /** Where the lead came from: "PR #123", "Code app.py". `source` is the SOURCE column of lib/db.ts. */
-export function sourceLabel(source: unknown) {
-  const s = parseJson<{ kind?: string; ref?: string; url?: unknown }>(source, {})
+export function sourceLabel(source: unknown, role?: string) {
+  const s = parseJson<{ kind?: string; ref?: string; url?: unknown; repo?: string | null }>(source, {})
   const name = SOURCE_NAMES[s.kind ?? '']
-  if (!name) return
+  if (!name || (s.kind === 'contributor' && role?.includes('contributor'))) return
   // a contributor's ref is the login and a stargazer's the starred repository: neither adds anything here
   const ref = s.kind === 'contributor' || s.kind === 'stargazer' ? '' : (s.ref?.split('/').pop() ?? '')
-  return { text: ref ? `${name} ${ref}` : name, url: safeUrl(s.url) }
+  const text = ref ? `${name} ${ref}` : name
+  return { text: s.repo ? `${text} in ${s.repo}` : text, url: safeUrl(s.url) }
 }
 
 /** The person's place in the repository. Never "maintainer": GitHub does not tell us that. */

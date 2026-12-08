@@ -108,9 +108,9 @@ def role_of(login, full_name):
         try:  # ponytail: the first 100 only, further down the list nobody gets a role
             listed = github.get(f"/repos/{full_name}/contributors", {"per_page": 100})
             humans = [u for u in listed if u.get("login") and not rules.is_bot(u["login"], u.get("type"))]
-        except Exception as error:  # gone or too large: the role is a label, never a reason to fail a lead
+        except Exception as error:  # gone, too large, a bad moment: the role is a label, never fail a lead for it
             log.info("no contributor list: %s", rules.describe(error))
-            humans = []
+            return None  # not cached: the next lead of this repository asks again
         CONTRIBUTORS[full_name] = {u["login"].lower(): {"rank": rank, "commits": u.get("contributions")}
                                    for rank, u in enumerate(humans, 1)}
     return CONTRIBUTORS[full_name].get(login.lower())

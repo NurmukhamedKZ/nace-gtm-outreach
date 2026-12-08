@@ -73,7 +73,7 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<Re
                 <span className="w-8 text-right font-mono text-xs tabular-nums text-ink-muted">{l.score?.toFixed(2) ?? '—'}</span>
                 </span>
                 <span className="block truncate text-xs text-ink-subtle">
-                  {[sourceLabel(l.source)?.text, roleLabel(l.login, l.repo, l.drex_raw), l.description].filter(Boolean).join(' · ')}
+                  {[sourceLabel(l.source, roleLabel(l.login, l.repo, l.drex_raw))?.text, roleLabel(l.login, l.repo, l.drex_raw), l.description].filter(Boolean).join(' · ')}
                 </span>
               </Link>
             </li>
@@ -120,8 +120,8 @@ async function Detail({ lead, tab, mode, prev, next }: { lead: Lead; tab: string
     }
   })
   const drex = parseDrex(lead.drex_raw)
-  const source = sourceLabel(lead.source)
   const role = roleLabel(lead.login, lead.repo, lead.drex_raw)
+  const source = sourceLabel(lead.source, role)
   const score = parseJson<Record<string, number>>(lead.score_breakdown, {})
   const alt = parseList<string>(lead.alt_products)
   // GitHub profiles often store the blog without a scheme
@@ -142,7 +142,7 @@ async function Detail({ lead, tab, mode, prev, next }: { lead: Lead; tab: string
           </p>
           <p className="truncate text-xs text-ink-subtle" title={lead.description ?? ''}>
             {source && <a className="ext" href={source.url} target="_blank" rel="noreferrer">{source.text}</a>}
-            {[role, lead.description].filter(Boolean).map((text) => ` · ${text}`)}
+            {[role, lead.description].filter(Boolean).map((text, i) => `${source || i ? ' · ' : ''}${text}`)}
           </p>
           <p className="flex items-center gap-2 text-xs whitespace-nowrap text-ink-subtle">
             <span className="pill">{lead.product ?? 'not scored'}</span>

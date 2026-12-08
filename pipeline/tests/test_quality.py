@@ -3,10 +3,12 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 
+import httpx
 import pytest
 
 import db
 import drex
+import github
 import llm
 import rules
 import run
@@ -421,20 +423,26 @@ def test_what_to_look_for_comes_from_the_signal_line():
 
 
 @pytest.mark.parametrize("line", ['completion(api_key="abcdef1234567890")', "KEY = 'sk-proj-abcdefghijklmnop'",
-                                  '"password": "hunter2hunter2",', "client(AKIAABCDEFGHIJKLMNOP)"])
+                                  '"password": "hunter2hunter2",', "client(AKIAABCDEFGHIJKLMNOP)",
+                                  'API_KEY = os.getenv("K", "abcdef1234567890abcdef")',
+                                  'headers = {"Authorization": "Bearer abcdef1234567890abcdef"}',
+                                  "login(hf_abcdefghijklmnop)", 'url = "postgres://bob:hunter2@db/x"',
+                                  "stripe(sk_live_abcdefghijklmnop)", "t = tvly-abcdefghijklmnop"])
 def test_keys_in_public_code_are_not_passed_on(line):
     assert "<redacted>" in rules.redact(line)
     assert not re.search("abcdef|hunter2|ABCDEF", rules.redact(line))
 
 
 def test_ordinary_code_is_not_redacted():
-    for line in ('completion(model="gpt-4o", max_tokens=100)', "key = os.environ['OPENAI_API_KEY']"):
+    for line in ('completion(model="gpt-4o", max_tokens=100)', "key = os.environ['OPENAI_API_KEY']",
+                 'completion(model="claude-sonnet-4-5-20250929", max_tokens=9)', 'url = "https://host:8080/v1"'):
         assert rules.redact(line) == line
 
 
 DEPENDENCY = {"repo": "a/b", "kind": "dependency", "ref": "requirements.txt", "snippet": "litellm", "product": "router",
               "strength": "S", "url": "u"}
-USING = {"requirements.txt": "litellm\n", "svc/worker.py": "from litellm import completion\n\ncompletion(model=m)\n",
+USING = {"requirements.txt": "litellm\n", "svc/worker.py": "from litellm import completion\n\ncompletion(model=m)\n"
+         'completion(api_key="sk-abcdefghijklmnop")\n',
          "tests/test_x.py": "from litellm import completion\ncompletion()\n", "other.py": "print(1)\n"}
 
 
@@ -458,10 +466,13 @@ def test_evidence_comes_from_the_file_that_uses_the_package(monkeypatch):
     assert (found["file"], found["line"], found["repo"]) == ("svc/worker.py", 3, "a/b")
     assert found["url"] == "https://github.com/a/b/blob/s/svc/worker.py#L3"
     assert len(prompts) == 1 and "tests/test_x.py" not in prompts[0]
+    assert "sk-abcdefghijklmnop" not in prompts[0] and "<redacted>" in prompts[0]
+    picks(monkeypatch, 'completion(api_key="<redacted>")')  # a line with a hidden key is never quoted
+    assert [e["file"] for e in run.extract_evidence(CFG, "router", [DEPENDENCY])] == []
 
 
-@pytest.mark.parametrize("archive", [None, b"not a tarball", "403", "model finds nothing", "nothing uses it"])
-def test_evidence_falls_back_to_the_signals_own_file(monkeypatch, archive):
+@pytest.mark.parametrize("archive", [None, b"not a tarball", "403", "nothing uses it"])
+def test_evidence_falls_back_when_the_usages_cannot_be_read(monkeypatch, archive):
     hub = Hub(monkeypatch)
     hub.files = {"a/b": USING if archive != "nothing uses it" else {"requirements.txt": "litellm\n"}}
     if archive in (None, b"not a tarball"):
@@ -470,18 +481,33 @@ def test_evidence_falls_back_to_the_signals_own_file(monkeypatch, archive):
         def limited(name):
             raise http_error(403)
         monkeypatch.setattr(run.github, "tarball", limited)
-    picks(monkeypatch, *(["litellm"] if archive == "model finds nothing" else ["completion(model=m)", "litellm"]))
-    if archive == "model finds nothing":
-        prompts = picks(monkeypatch)
-        assert run.extract_evidence(CFG, "router", [DEPENDENCY]) == [] and len(prompts) == 2
-        return
+    picks(monkeypatch, "completion(model=m)", "litellm")
     [found] = run.extract_evidence(CFG, "router", [DEPENDENCY])
     assert found["file"] == "requirements.txt" and "repo" not in found
 
 
-def test_a_diff_stays_the_source_for_a_pull_request(monkeypatch):
-    monkeypatch.setattr(run.github, "tarball", lambda name: pytest.fail("the author's own diff is the source"))
-    assert run.usage_sources(CFG, [DEPENDENCY | {"kind": "pr", "ref": "#1"}]) == []
+@pytest.mark.parametrize("first", ['{"evidence": []}', "I cannot help with that", '{"evidence": null}', ""])
+def test_evidence_falls_back_when_the_model_gives_nothing_for_the_usages(monkeypatch, first):
+    Hub(monkeypatch).files = {"a/b": USING}
+    replies = [first, json.dumps({"evidence": [{"source": "s1", "quote": "litellm"}]})]
+    monkeypatch.setattr(llm, "chat", lambda *a: replies.pop(0))
+    [found] = run.extract_evidence(CFG, "router", [DEPENDENCY])
+    assert found["file"] == "requirements.txt" and replies == []
+
+
+@pytest.mark.parametrize("kind", ["pr", "issue"])
+def test_the_authors_own_diff_or_issue_stays_the_source(monkeypatch, kind):
+    monkeypatch.setattr(run.github, "tarball", lambda name: pytest.fail("their own text is the source"))
+    own = DEPENDENCY | {"kind": kind, "ref": "#1"}
+    assert run.usage_sources(CFG, [own, DEPENDENCY | {"kind": "contributor", "snippet": "a.py:1\nimport litellm"}]) == []
+
+
+def test_a_huge_download_is_given_up(monkeypatch):
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, content=b"x" * 100))
+    monkeypatch.setattr(github, "client", lambda: httpx.Client(transport=transport, base_url="https://api.github.com"))
+    assert github.tarball.__wrapped__("a/b") == b"x" * 100
+    monkeypatch.setattr(github, "MAX_TARBALL", 10)
+    assert github.tarball.__wrapped__("a/b") is None
 
 
 def test_a_letter_about_repository_code_does_not_call_it_theirs(env, monkeypatch):

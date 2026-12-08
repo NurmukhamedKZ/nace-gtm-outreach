@@ -257,12 +257,18 @@ def wanted(cfg, signals):
 
 
 SECRET = re.compile(r"""(?i)((?:key|token|secret|passw(?:or)?d)\w*["']?\s*[:=]\s*["'])[^"'\s]{8,}"""
-                    r"""|\b(?:sk-|ghp_|github_pat_|AKIA|xox[bp]-|AIza)[\w-]{12,}""")
+                    r"""|(\bbearer\s+)[\w.~+/=-]{16,}"""
+                    r"""|(://[^/\s:@"']+:)[^@/\s"']+(?=@)"""  # postgres://user:password@host
+                    r"""|\b(?:sk-|sk_live_|sk_test_|ghp_|github_pat_|hf_|tvly-|gsk_|AKIA|xox[bp]-|AIza|eyJ)[\w.-]{12,}""")
+SECRET_NAME = re.compile(r"(?i)api_?key|secret|passw|(?:access|auth)_?token")
 
 
 def redact(line):
     """Public code sometimes carries a real key: it must not travel on into models, the database or a letter."""
-    return SECRET.sub(lambda m: (m[1] or "") + "<redacted>", line)
+    line = SECRET.sub(lambda m: (m[1] or m[2] or m[3] or "") + "<redacted>", line)
+    if SECRET_NAME.search(line):  # os.getenv("API_KEY", "the-real-one-9f3a...")
+        line = re.sub(r"""(["'])(?=[^"'\s]*\d)[^"'\s]{16,}\1""", r"\1<redacted>\1", line)
+    return line
 
 
 def imported(lines, i):

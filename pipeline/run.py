@@ -190,7 +190,7 @@ def sources_for(cfg, signals):
     return sources
 
 
-FRAGMENTS, FRAGMENT_CHARS = 3, 8000
+FRAGMENTS, FRAGMENT_CHARS, SCAN_BYTES = 3, 8000, 10_000_000
 
 
 def code_context(cfg, full_name, signals):
@@ -210,10 +210,13 @@ def code_context(cfg, full_name, signals):
         tree = [{"path": path, "type": "blob", "size": m.size} for path, m in members.items()]
         # same choice of files as `--repo`, all of them; read in archive order, seeking back in a gzip is slow
         order = {path: n for n, path in enumerate(rules.pick_files(tree, 0, len(tree)))}
-        found = []
+        found, scanned = [], 0
         for path, member in members.items():
             if path not in order:
                 continue
+            scanned += member.size
+            if scanned > SCAN_BYTES:
+                break  # ponytail: a huge code base is searched only in part, raise the cap if usages get missed
             lines = archive.extractfile(member).read().decode(errors="replace").splitlines()
             used, called = rules.usages(lines, patterns)
             if used:
@@ -225,14 +228,17 @@ def code_context(cfg, full_name, signals):
         cut = rules.fragment(lines, used, FRAGMENT_CHARS // FRAGMENTS)
         sources.append({"file": path, "url": f"https://github.com/{full_name}/blob/{sha}/{quote(path)}",
                         "show": [x for _, x in cut], "repo": full_name,
-                        "lines": [x for x in cut if not rules.is_comment(x[1])]})
+                        # a line with a hidden key is context only, never a quote
+                        "lines": [x for x in cut if not rules.is_comment(x[1]) and "<redacted>" not in x[1]]})
     return sources
 
 
 def usage_sources(cfg, signals):
     """Where the repository of the best signal (first in `signals`) uses what was found. [] on any trouble: the
     signals' own sources then serve as before. A diff or an issue is the author's own text and stays the source."""
-    full_name = signals[0]["repo"] if signals else None
+    if not signals or signals[0]["kind"] in ("pr", "issue"):
+        return []
+    full_name = signals[0]["repo"]
     mine = [s for s in signals if s["repo"] == full_name and s["kind"] in ("code", "dependency", "contributor",
                                                                           "stargazer")]
     if not mine:
@@ -246,8 +252,14 @@ def usage_sources(cfg, signals):
 
 def extract_evidence(cfg, product, signals):
     # the places that use the thing first, the signals' own sources if that gives nothing
-    return (quoted_lines(product, usage_sources(cfg, signals))
-            or quoted_lines(product, sources_for(cfg, signals)))
+    try:
+        found = quoted_lines(product, usage_sources(cfg, signals))
+    except llm.Fatal:
+        raise
+    except Exception as error:  # a garbled or refused answer about the extra code must not lose the lead
+        log.info("no evidence from the usages: %s", rules.describe(error))
+        found = []
+    return found or quoted_lines(product, sources_for(cfg, signals))
 
 
 def quoted_lines(product, sources):
@@ -430,8 +442,8 @@ def process_lead(conn, cfg, login, signals, group, repo, now):
     before = dict(llm.meter)
     note = ""
     # any of their signals may end up in EVIDENCE, not only the best one
-    contributed = next((s["repo"] for s in signals if s["kind"] == "contributor"), None) or \
-        next((e["repo"] for e in evidence if e.get("repo")), None)
+    contributed = next((e["repo"] for e in evidence if e.get("repo")), None) or \
+        next((s["repo"] for s in signals if s["kind"] == "contributor"), None)
     if contributed and contributed.split("/")[0].lower() == login.lower():
         note = f"{contributed} is the RECIPIENT's own repository.\n"
     elif contributed:

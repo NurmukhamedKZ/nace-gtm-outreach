@@ -67,14 +67,14 @@ def test_an_issue_author_is_a_user_of_the_tool(monkeypatch, kind, issue):
     result, fit, passed = run.judge(CFG, "bob", {"company": None, "email": None}, repo, [signal(kind)], False,
                                     datetime.now(timezone.utc))
     assert result.get("issue_author", False) == issue
-    assert (fit, passed) == (pytest.approx(0.81), True) if issue else (pytest.approx(0.0081), False)
+    assert (fit, passed) == ((pytest.approx(0.81), True) if issue else (pytest.approx(0.0081), False))
     assert rules.threshold(result) == (rules.UNGATED_THRESHOLD if issue else rules.FIT_THRESHOLD)
     assert drex.integration(result) == (not issue) and len(asked) == (0 if issue else 1)
 
 
 def test_a_github_comment_says_who_is_writing(env, monkeypatch):
     hub = Hub(monkeypatch)
-    hub.draft_body = "Routing on rate limits is one option."  # the model forgot the disclosure
+    hub.draft_body = "@octocat, routing is one option."  # the model forgot the disclosure and pings someone
     hub.commits = [commit("ann", 1)]
     get = hub.get
     monkeypatch.setattr(github, "get", lambda path, params=None, accept=None:
@@ -89,7 +89,7 @@ def test_a_github_comment_says_who_is_writing(env, monkeypatch):
     assert run.process_lead(conn, CFG, *item, now) == "drafted"
     [draft] = rows(env, "SELECT channel, body FROM drafts")
     assert draft["channel"] == "github"
-    assert draft["body"] == "Routing on rate limits is one option.\n\nP.S. I'm working on a GTM project with Nace."
+    assert draft["body"] == "`@octocat`, routing is one option.\n\nP.S. I'm working on a GTM project with Nace."
 
 
 def test_a_disclosure_is_not_repeated(env, monkeypatch):

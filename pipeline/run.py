@@ -422,8 +422,10 @@ def write_draft(model, template, product, channel, person, evidence, link, note=
             break
         log.info("draft problems: %s", "; ".join(problems))
         prompt += f"\n\nYour previous draft broke these rules: {'; '.join(problems)}. Write it again."
-    if body and channel == "github" and DISCLOSURE not in body:  # public text must say who is writing
-        body += f"\n\nP.S. I'm working on a {DISCLOSURE}."
+    if body and channel == "github":  # public text: it says who is writing and notifies nobody
+        if DISCLOSURE not in body:
+            body += f"\n\nP.S. I'm working on a {DISCLOSURE}."
+        body = re.sub(r"(?<![\w`])@[A-Za-z0-9][\w/-]*", r"`\g<0>`", body)  # a bare @name pings that person
     return {"subject": out.get("subject") if channel == "email" else None, "body": body, "claims": claims}
 
 
@@ -459,8 +461,6 @@ def propose(conn, cfg, product, signals, full_name, now):
                         only="confidence" if product == "drex" else f"product_{product}")
     if not draft["body"] or re.search(r"://|\bwww\.|\]\(", draft["body"]):
         return None, "comment_not_relevant"
-    # a bare @name in an issue notifies that person; in backticks it does not
-    draft["body"] = re.sub(r"(?<![\w`])@[A-Za-z0-9][\w/-]*", r"`\g<0>`", draft["body"])
     return {"channel": "github", "template_id": None, "draft": draft, "target_url": url, "evidence": evidence,
             "model": model, "before": before}, None
 

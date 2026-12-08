@@ -124,17 +124,18 @@ def test_queue_collects_contributors_and_drafts_with_the_repos_code(env, monkeyp
     assert (request["status"], request["error"]) == ("done", None)
     assert request["finished_at"] and request["started_at"]
     assert {k: request["stats"][k] for k in ("contributors", "prs", "issues", "leads", "drafted")} == \
-        {"contributors": 2, "prs": 0, "issues": 0, "leads": 2, "drafted": 2}
+        {"contributors": 2, "prs": 0, "issues": 0, "leads": 2, "drafted": 1}
     assert sorted(request["stats"]["logins"]) == ["alice", "bob"]
     # the owner of a small repo is a lead like anyone else; the bot is not
-    assert skips(env) == {"alice": ("drafted", None), "bob": ("drafted", None)}
+    # both would be written to about the same line: only one letter
+    assert skips(env) == {"alice": ("drafted", None), "bob": ("skipped", "duplicate_evidence")}
     signal = rows(env, "SELECT * FROM signals WHERE login='bob'")[0]
     assert (signal["repo"], signal["kind"], signal["ref"]) == ("alice/gw", "contributor", "bob")
     assert signal["url"] == "https://github.com/alice/gw/blob/s/app/llm.py#L1"
     assert signal["snippet"].startswith("app/llm.py:1\nfrom litellm import Router")
     evidence = json.loads(rows(env, "SELECT evidence FROM drafts")[0]["evidence"])
     assert evidence[0]["url"].endswith("app/llm.py#L2")
-    assert "did not necessarily write" in hub.prompt
+    assert "RECIPIENT's own repository" in hub.prompt  # alice's is the one letter (bob's note: tested below)
     assert not any("test_llm" in p or "README" in p for p in hub.paths)
     assert json.loads(rows(env, "SELECT stats FROM pipeline_runs")[0]["stats"])["trigger"] == "repo"
 
@@ -142,7 +143,7 @@ def test_queue_collects_contributors_and_drafts_with_the_repos_code(env, monkeyp
     run.main(["--repo", "alice/gw"])
     again = requests_(env)[1]
     assert (again["status"], again["stats"]["leads"], again["stats"]["drafted"]) == ("done", 2, 0)
-    assert hub.calls == [] and len(rows(env, "SELECT * FROM drafts")) == 2
+    assert hub.calls == [] and len(rows(env, "SELECT * FROM drafts")) == 1
 
 
 def test_limit_applies_per_request(env, monkeypatch):
@@ -324,7 +325,7 @@ def test_a_failed_lead_is_released_at_once(env, monkeypatch):
     assert rows(env, "SELECT status, drex_raw FROM leads") == [{"status": "new", "drex_raw": None}] * 2
     monkeypatch.setattr(llm, "chat", hub.chat)
     run.main(["--repo", "alice/gw"])
-    assert [r["status"] for r in rows(env, "SELECT status FROM leads")] == ["drafted", "drafted"]
+    assert sorted(r["status"] for r in rows(env, "SELECT status FROM leads")) == ["drafted", "skipped"]
 
 
 def test_a_lead_taken_by_another_run_is_left_alone(env, monkeypatch):

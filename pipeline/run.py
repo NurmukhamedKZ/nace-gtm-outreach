@@ -360,6 +360,29 @@ def quoted_lines(product, sources, plug_in=False):
     return evidence
 
 
+def cited(entry):
+    """(repository, file) an evidence entry points at, whatever commit its URL names."""
+    match = re.match(r"https://github\.com/([^/]+/[^/#]+)/", entry.get("url") or "")
+    return (match[1].lower(), entry.get("file")) if match else None
+
+
+def fresh_evidence(conn, lead_id, evidence):
+    """Without the lines that another lead's letter already cites: one line of code, one letter.
+    ponytail: two runs side by side may still both take a line, a unique table would stop that."""
+    taken = []
+    for repo in {cited(e)[0] for e in evidence if cited(e)}:
+        for row in conn.execute("SELECT d.evidence FROM drafts d JOIN leads l ON l.id=d.lead_id WHERE l.id!=?"
+                                " AND l.status IN ('drafted','approved','sent','replied') AND d.evidence LIKE ?",
+                                (lead_id, f"%github.com/{repo}/%")).fetchall():
+            taken += json.loads(row[0] or "[]")
+
+    def same(a, b):  # the same line number, or the same text after the file moved around it
+        return cited(a) == cited(b) and (bool(a.get("line")) and a.get("line") == b.get("line")
+                                         or a.get("quote") == b.get("quote"))
+
+    return [e for e in evidence if not (cited(e) and any(same(e, other) for other in taken))]
+
+
 def draft_model():
     """A/B of the draft step: a random model per lead, recorded in drafts.model."""
     models = [m.strip() for m in os.environ.get("DRAFT_MODELS", "").split(",") if m.strip()]
@@ -399,6 +422,8 @@ def write_draft(model, template, product, channel, person, evidence, link, note=
             break
         log.info("draft problems: %s", "; ".join(problems))
         prompt += f"\n\nYour previous draft broke these rules: {'; '.join(problems)}. Write it again."
+    if body and channel == "github" and DISCLOSURE not in body:  # public text must say who is writing
+        body += f"\n\nP.S. I'm working on a {DISCLOSURE}."
     return {"subject": out.get("subject") if channel == "email" else None, "body": body, "claims": claims}
 
 
@@ -434,8 +459,6 @@ def propose(conn, cfg, product, signals, full_name, now):
                         only="confidence" if product == "drex" else f"product_{product}")
     if not draft["body"] or re.search(r"://|\bwww\.|\]\(", draft["body"]):
         return None, "comment_not_relevant"
-    if DISCLOSURE not in draft["body"]:
-        draft["body"] += f"\n\nP.S. I'm working on a {DISCLOSURE}."
     # a bare @name in an issue notifies that person; in backticks it does not
     draft["body"] = re.sub(r"(?<![\w`])@[A-Za-z0-9][\w/-]*", r"`\g<0>`", draft["body"])
     return {"channel": "github", "template_id": None, "draft": draft, "target_url": url, "evidence": evidence,
@@ -492,9 +515,13 @@ def judge(cfg, login, person, repo, signals, requested, now):
         return {"skip_reason": "gone"}, None, False
     state = drex_state(repo, signals, topics, readme)
     result = drex.ask(state)
-    drex_fit = drex.fit(result, gate=not requested)
+    # signals[0] is the best one: someone who reports a problem uses the tool, even if the repository is one
+    issue_author = signals[0]["kind"] in ("issue", "discussion")
+    drex_fit = drex.fit(result, gate=not (requested or issue_author))
     if requested:
         result["requested"] = True
+    if issue_author:
+        result["issue_author"] = True  # rules.threshold() and the dashboard read it
     if drex.candidate(result):
         result["answers"]["accepts_engines"] = drex.ask_engines(state)
     passed = result["answers"]["product"]["choice"] != "none" and drex_fit >= rules.threshold(result)
@@ -572,6 +599,9 @@ def process_lead(conn, cfg, login, signals, group, repo, now):
     evidence = extract_evidence(cfg, product, signals)
     if not evidence:
         return finish("skipped", "no_evidence")
+    evidence = fresh_evidence(conn, lead["id"], evidence)
+    if not evidence:
+        return finish("skipped", "duplicate_evidence")
     if db.blocked(conn, login, person["email"], now):  # the web UI may have suppressed them meanwhile
         return finish("skipped", "suppressed")
 

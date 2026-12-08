@@ -155,6 +155,8 @@ test('threshold: the lower bar is only for gated scores', () => {
   assert.equal(threshold(gated), FIT_THRESHOLD)
   for (const raw of [null, '{}', gated.replace('{"answers"', '{"requested":true,"answers"')])
     assert.equal(threshold(raw), UNGATED_THRESHOLD)
+  // an issue author is a user of the tool: the same two-factor bar as in pipeline/rules.py
+  assert.equal(threshold('{"issue_author":true,"answers":{"uses_not_provides":{"noul":0.1}}}'), UNGATED_THRESHOLD)
 })
 
 test('sourceLabel: where the lead came from', () => {

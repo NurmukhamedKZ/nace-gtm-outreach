@@ -7,7 +7,8 @@ const MANUAL_MIN = 15 // minutes an SDR spends researching and writing to one le
 const MIN_LABELS = 30 // below this, precision says little
 
 const distinct = (type: string, extra = '') => `(SELECT count(DISTINCT lead_id) FROM events WHERE type='${type}' ${extra})`
-const HAS_DRAFT = 'EXISTS (SELECT 1 FROM drafts d WHERE d.lead_id=l.id)'
+// drafts that a later rescore took out of the queue stay in the table but are not counted
+const HAS_DRAFT = "l.status!='skipped' AND EXISTS (SELECT 1 FROM drafts d WHERE d.lead_id=l.id)"
 const HAS = (type: string) => `EXISTS (SELECT 1 FROM events e WHERE e.lead_id=l.id AND e.type='${type}')`
 
 function Bar({ value, max }: { value: number; max: number }) {
@@ -31,13 +32,13 @@ export default async function Insights() {
       (SELECT count(*) FROM leads) leads,
       (SELECT count(*) FROM leads WHERE status<>'new') processed,
       (SELECT count(*) FROM leads WHERE status NOT IN ('new','skipped')) fit,
-      (SELECT count(DISTINCT lead_id) FROM drafts) drafted,
+      (SELECT count(*) FROM leads l WHERE ${HAS_DRAFT}) drafted,
       ${distinct('approved')} approved,
       ${distinct('sent')} sent,
       ${distinct('sent', "AND coalesce(json_extract(meta,'$.dry_run'),0)=0")} sent_real,
       ${distinct('click')} click,
       ${distinct('reply')} reply,
-      (SELECT count(DISTINCT lead_id) FROM drafts WHERE edited=1) edited`),
+      (SELECT count(*) FROM leads l WHERE l.status!='skipped' AND EXISTS (SELECT 1 FROM drafts d WHERE d.lead_id=l.id AND d.edited=1)) edited`),
     all<Parameters<typeof confusion>[0][number]>('SELECT status, human_label, product, drex_fit, drex_raw FROM leads WHERE human_label IS NOT NULL'),
     all<{ reject_reason: string; n: number }>("SELECT coalesce(reject_reason,'other') reject_reason, count(*) n FROM leads WHERE status='rejected' GROUP BY 1 ORDER BY n DESC"),
     all<{ cost: number | null; latency: number | null; n: number }>(

@@ -15,7 +15,8 @@ MANUAL_MIN = 15  # minutes an SDR spends researching and writing to one lead (sa
 # the draft model A/B starts here; the reason is in the file, which the dashboard reads too
 AB_SINCE = json.loads((rules.ROOT / "web/ab.json").read_text())["since"]
 
-HAS_DRAFT = "EXISTS (SELECT 1 FROM drafts d WHERE d.lead_id=l.id)"
+# drafts that a later rescore took out of the queue stay in the table but are not counted
+HAS_DRAFT = "l.status!='skipped' AND EXISTS (SELECT 1 FROM drafts d WHERE d.lead_id=l.id)"
 HAS_APPROVAL = "EXISTS (SELECT 1 FROM events e WHERE e.lead_id=l.id AND e.type='approved')"
 
 
@@ -32,7 +33,7 @@ def collect(conn):
     funnel = [("repos", db.count(conn, "repos")), ("signals", db.count(conn, "signals")),
               ("leads", db.count(conn, "leads")), ("processed", one("SELECT count(*) FROM leads WHERE status<>'new'")),
               ("fit", one("SELECT count(*) FROM leads WHERE status NOT IN ('new','skipped')")),
-              ("drafted", one("SELECT count(DISTINCT lead_id) FROM drafts")),
+              ("drafted", one(f"SELECT count(*) FROM leads l WHERE {HAS_DRAFT}")),
               *((kind, events(kind)) for kind in ("approved", "sent", "click", "reply"))]
 
     # same rule as web/lib/logic.ts confusion(): fit = product is not 'none' and drex_fit >= the threshold
@@ -57,7 +58,7 @@ def collect(conn):
         # like the dashboard: a lead marked in dry-run and later sent for real is a real send
         "sent_dry_run": events("sent") - events("sent", "AND coalesce(json_extract(meta,'$.dry_run'),0)=0"),
         "confusion": confusion,
-        "edited": one("SELECT count(DISTINCT lead_id) FROM drafts WHERE edited=1"),
+        "edited": one("SELECT count(*) FROM leads l WHERE l.status!='skipped' AND EXISTS (SELECT 1 FROM drafts d WHERE d.lead_id=l.id AND d.edited=1)"),
         "reasons": [(r["reason"], r["n"]) for r in rows(
             "SELECT coalesce(reject_reason,'other') reason, count(*) n FROM leads WHERE status='rejected'"
             " GROUP BY 1 ORDER BY n DESC, 1")],

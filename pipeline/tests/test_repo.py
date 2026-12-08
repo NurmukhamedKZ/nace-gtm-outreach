@@ -189,7 +189,9 @@ def test_commits_without_a_rule_match_are_still_judged_by_their_diffs(env, monke
     assert "0123456789abcdef" not in state + hub.evidence_prompt
     assert "0123456789abcdef" not in json.dumps(rows(env, "SELECT * FROM signals"))
     assert "[none/W]" not in state
-    assert rows(env, "SELECT product, strength FROM signals") == [{"product": "none", "strength": "W"}]
+    # the dashboard shows what the commit is about, not whichever line happens to come first
+    assert rows(env, "SELECT product, strength, snippet FROM signals") == [
+        {"product": "none", "strength": "W", "snippet": "rag/plan.py:1\ncommit: Orchestrate agentic retrieval"}]
     assert skips(env) == {"alice": ("skipped", "no_ai_signal_found"), "bob": ("skipped", "no_evidence")}
 
 

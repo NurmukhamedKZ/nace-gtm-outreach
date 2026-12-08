@@ -234,8 +234,10 @@ class Discover:
         else:
             commit = commits[0]
             path = commit["files"][0]["filename"]
-            number, text = next(x for x in rules.added_lines(commit["files"][0]["patch"]) if x[1].strip())
-            hit = {"strength": "W", "product": "none", "file": path, "line": number, "text": text.strip()}
+            number = next(n for n, x in rules.added_lines(commit["files"][0]["patch"]) if x.strip())
+            # shown in the dashboard: the commit's message says more than whichever line comes first
+            hit = {"strength": "W", "product": "none", "file": path, "line": number,
+                   "text": f"commit: {commit['message']}"}
         self.add(login, repo=repo["full_name"], product=hit["product"], strength=hit["strength"], kind="contributor",
                  ref=login, url=f"{rules.diff_url(commit['url'], hit['file'])}R{hit['line']}",
                  snippet=f"{hit['file']}:{hit['line']}\n{hit['text'][:200]}", updated_at=commit["date"])

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 process.env.DATABASE_URL = 'file:' + join(mkdtempSync(join(tmpdir(), 't2-')), 'test.db')
-const { db, all, transition, isSuppressed, suppress, SENDABLE, send, updateDraft, logClick, lastRun } = await import('./db.ts')
+const { db, all, transition, isSuppressed, suppress, SENDABLE, send, updateDraft, logClick, lastRun, queueRepo, FROM_REPO } = await import('./db.ts')
 
 before(async () => {
   for (const f of ['schema.sql', 'seed.sql']) await db.executeMultiple(readFileSync(new URL('../../db/' + f, import.meta.url), 'utf8'))
@@ -102,4 +102,28 @@ test('lastRun: latest finished run, running ones ignored, empty history gives a 
     ('2026-12-07T03:00:00Z', '2026-12-07T03:10:00Z', '{"drafted": 4}'),
     ('2026-12-07T06:00:00Z', NULL, '{"drafted": 0}');`)
   assert.deepEqual(await lastRun(), { runs: 3, finished_at: '2026-12-07T03:10:00Z', drafted: 4 })
+})
+
+test('queueRepo: one open request per repository', async () => {
+  await queueRepo('acme/app')
+  await queueRepo('Acme/App')
+  await db.execute("UPDATE repo_requests SET status='running'")
+  await queueRepo('acme/app')
+  assert.equal((await all('SELECT * FROM repo_requests')).length, 1)
+  await db.execute("UPDATE repo_requests SET status='done'")
+  await queueRepo('acme/app')
+  assert.deepEqual((await all<{ status: string }>('SELECT status FROM repo_requests ORDER BY id')).map((r) => r.status), ['done', 'queued'])
+})
+
+test('FROM_REPO: leads by their repo, a signal there, or the analysis of it', async () => {
+  await addLead(20, 'direct')
+  await addLead(21, 'signalled')
+  await addLead(22, 'collected')
+  await addLead(23, 'unrelated')
+  await db.executeMultiple(`UPDATE leads SET repo='me/Target' WHERE id=20;
+    INSERT INTO signals (repo,login,product,strength,kind,ref) VALUES ('me/target','signalled','router','S','pr','#1');
+    INSERT INTO repo_requests (repo,status,requested_at,stats) VALUES ('me/target','done','x','{"logins":["collected"]}'),
+      ('me/target','failed','x','{}'), ('me/target','queued','x',NULL);`)
+  const rows = await all<{ login: string }>(`SELECT l.login FROM leads l WHERE ${FROM_REPO} ORDER BY l.id`, Array(3).fill('Me/Target'))
+  assert.deepEqual(rows.map((r) => r.login), ['direct', 'signalled', 'collected'])
 })

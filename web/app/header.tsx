@@ -3,7 +3,7 @@ import { getMode } from '@/lib/db'
 import { setMode } from './actions'
 
 // Rendered by each page, not the layout: layouts are not re-rendered on navigation and the badge would go stale.
-const NAV = [['/', 'Inbox'], ['/leads', 'Leads'], ['/insights', 'Insights'], ['/templates', 'Templates']] as const
+const NAV = [['/', 'Inbox'], ['/repos', 'Repos'], ['/leads', 'Leads'], ['/insights', 'Insights'], ['/templates', 'Templates']] as const
 
 export async function Header({ active }: { active: (typeof NAV)[number][0] }) {
   const mode = await getMode()

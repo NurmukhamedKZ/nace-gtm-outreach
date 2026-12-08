@@ -3,6 +3,7 @@ import json
 import math
 import re
 import traceback
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from itertools import zip_longest
 from pathlib import Path
@@ -20,6 +21,9 @@ NOT_CODE = re.compile(r"(\.(md|mdx|rst|txt|lock|svg|snap|sql|reference|csv|tsv)|
 # generated, copied or sample files: a dependency listed there is not the project's own
 ARTIFACT = re.compile(r"(^|/)(reports|benchmarks|fixtures|testdata|vendor|node_modules)/", re.I)
 TEST_FILE = re.compile(r"(^|/)(tests?|__tests__|spec)/|(^|/)test_|_test\.\w+$|\.(test|spec)\.\w+$")
+SAMPLE = re.compile(r"(^|/)(examples?|demos?|docs?|cookbook)/", re.I)
+CODE = re.compile(r"\.(py|ts|tsx|js|jsx|mjs|go|rs|java|kt|rb|php|cs)$")
+AI_PATH = re.compile(r"llm|agent|model|rout|rag|retriev|classif|prompt|chat|extract|ocr|browser|judge|eval|openai|anthropic", re.I)
 
 
 def load_config():
@@ -92,6 +96,8 @@ def match_line(cfg, path, line, own=None):
     if is_comment(line):
         return None
     is_manifest = bool(MANIFEST.search(path))
+    if is_manifest and re.match(r'\s*"?(name|description|keywords|summary)"?\s*[=:]', line):
+        return None  # "style guidance for notes" is prose, not a dependency
     is_import = line.lstrip().startswith(("import ", "from "))
     if is_manifest or is_import:
         for product, spec in cfg["products"].items():
@@ -155,10 +161,40 @@ def code_queries(cfg):
     return [q for group_ in zip_longest(*per_product) for q in group_ if q]
 
 
+# --- one repository ---
+
+def repo_name(text):
+    """owner/name and nothing else: it goes into API paths (same rule as web/lib/logic.ts)."""
+    return bool(re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9._-]+", text)) and text.split("/")[1] not in (".", "..")
+
+
+def pick_files(tree, manifests, code):
+    """Which files of a repository tree to read: dependency lists, then the code most likely to call a model."""
+    paths = [f["path"] for f in tree if f["type"] == "blob" and f.get("size", 0) < 200_000
+             and not (ARTIFACT.search(f["path"]) or TEST_FILE.search(f["path"]) or SAMPLE.search(f["path"]))]
+
+    def depth(path):
+        return path.count("/"), path
+
+    # ponytail: a handful of files by name, download the tarball if signals get missed
+    return (sorted((p for p in paths if MANIFEST.search(p)), key=depth)[:manifests]
+            + sorted((p for p in paths if CODE.search(p) and not MANIFEST.search(p)),
+                     key=lambda p: (not AI_PATH.search(p), depth(p)))[:code])
+
+
+def rank_hits(hits):
+    """Strongest first; among equals code before a dependency list, then the product seen most often."""
+    often = Counter(h["product"] for h in hits)
+    return sorted(hits, reverse=True,
+                  key=lambda h: (WEIGHT[h["strength"]], not MANIFEST.search(h["path"]), often[h["product"]]))
+
+
 # --- filter ---
 
 def is_bot(login, kind=None):
-    return kind == "Bot" or login.endswith("[bot]") or login.lower() in ("dependabot", "renovate", "renovate-bot", "web-flow", "claude", "copilot")
+    login = login.lower()
+    return kind == "Bot" or login.endswith(("[bot]", "-bot", "-robot")) or \
+        login in ("dependabot", "renovate", "web-flow", "claude", "copilot")
 
 
 def repo_blocked(repo, cfg, now, seed=False):

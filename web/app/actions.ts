@@ -4,8 +4,8 @@ import { refresh } from 'next/cache'
 import { headers } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { authorized } from '@/lib/auth'
-import { all, db, send, suppress, transition, updateDraft, type Mode } from '@/lib/db'
-import { CHANNELS, PRODUCTS, REJECT_REASONS } from '@/lib/logic'
+import { all, db, queueRepo, send, suppress, transition, updateDraft, type Mode } from '@/lib/db'
+import { CHANNELS, parseRepo, PRODUCTS, REJECT_REASONS } from '@/lib/logic'
 
 // Server actions are plain POST endpoints: check auth here too, not only in proxy.ts.
 async function guard() {
@@ -79,6 +79,14 @@ export async function suppressLead(form: FormData) {
   )
   if (lead) await suppress(lead.login, lead.email)
   refresh()
+}
+
+export async function analyzeRepo(form: FormData) {
+  await guard()
+  const repo = parseRepo(String(form.get('repo') ?? ''))
+  if (!repo) redirect('/repos?invalid=1')
+  await queueRepo(repo)
+  redirect('/repos')
 }
 
 export async function saveTemplate(form: FormData) {

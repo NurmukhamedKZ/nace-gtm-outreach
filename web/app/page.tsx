@@ -20,6 +20,12 @@ const SELECT = `SELECT l.*, p.name, p.email, p.email_source, p.company, p.follow
   FROM leads l LEFT JOIN people p USING (login) LEFT JOIN repos r ON r.full_name = l.repo`
 const TABS = ['drafted', 'approved', 'skipped']
 
+/** A contributor signal's ref is the login; its snippet starts with "path:line", then that line. */
+function signalLine(s: Signal) {
+  const [head, line] = s.kind === 'contributor' ? (s.snippet ?? '').split('\n') : [s.ref, s.snippet]
+  return { text: line, url: safeUrl(s.url), where: head.split('/').pop() }
+}
+
 // ponytail: relative to the web/ cwd; if the host doesn't ship the file, claims show the key only
 const loadFacts = () =>
   readFile(path.join(process.cwd(), '..', 'pipeline', 'facts.yaml'), 'utf8').then(parseFacts, () => ({}) as Record<string, string>)
@@ -111,7 +117,7 @@ async function Detail({ lead, tab, mode, prev, next }: { lead: Lead; tab: string
   // the one line that says why this person: the best evidence, or the strongest signal when there is no draft
   const main = evidence[0]
     ? { text: evidence[0].quote, url: safeUrl(evidence[0].url), where: `${evidence[0].file?.split('/').pop()}${evidence[0].line ? `:${evidence[0].line}` : ''}` }
-    : signals[0] && { text: signals[0].snippet, url: safeUrl(signals[0].url), where: signals[0].ref.split('/').pop() }
+    : signals[0] && signalLine(signals[0])
 
   return (
     <section className="min-h-0 overflow-auto p-4">

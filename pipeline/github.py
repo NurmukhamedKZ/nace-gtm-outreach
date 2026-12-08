@@ -58,7 +58,8 @@ def request(method, path, **kwargs):
 
 
 def get(path, params=None, accept=None):
-    return request("GET", path, params=params, headers={"Accept": accept} if accept else None).json()
+    response = request("GET", path, params=params, headers={"Accept": accept} if accept else None)
+    return [] if response.status_code == 204 else response.json()  # 204: contributors of an empty repository
 
 
 def search_code(query):

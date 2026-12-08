@@ -107,3 +107,16 @@ def test_evidence_ids_never_reach_the_reader():
         return rules.check_draft(body, [], evidence, {}, "https://x/r/t", "github")[1]
     assert any("evidence ids" in p for p in problems("The e2 call looks like a good test."))
     assert not problems("The second snippet looks like a good test.")
+
+
+def test_a_letter_is_told_what_the_project_is(monkeypatch):
+    seen = []
+    monkeypatch.setattr(run.llm, "chat", lambda model, prompt: seen.append(prompt) or '{"body": ""}')
+    template = {"prompt": "Write about {product}."}
+    evidence = [{"id": "e1", "quote": "x()", "url": "https://github.com/o/r#L1"}]
+    run.write_draft("m", template, "docs", "email", {"name": "N", "login": "n"}, evidence, "https://x/r/t",
+                    project="o/r: a document capture product")
+    assert "<project>\no/r: a document capture product\n</project>" in seen[-1]
+    assert "pull request adding Nace Document Intelligence" in seen[-1]
+    run.write_draft("m", template, "docs", "email", {"name": "N", "login": "n"}, evidence, "https://x/r/t")
+    assert "<project>" not in seen[-1]

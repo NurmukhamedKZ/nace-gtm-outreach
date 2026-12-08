@@ -67,8 +67,8 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
           <Link aria-label={`sort by score, now ${asc ? 'ascending' : 'descending'}`} href={{ pathname: '/leads', query: { product, status, channel, repo, sort: asc ? 'desc' : 'asc' } }}>score {asc ? '↑' : '↓'}</Link>
         </div>
         {rows.map((l) => (
-          <details key={l.id} className="border-b border-hairline open:bg-surface-1">
-            <summary className={`${COLS} list-none hover:bg-surface-1`}>
+          <details key={l.id} className="border-b border-hairline open:bg-surface-2">
+            <summary className={`${COLS} list-none hover:bg-surface-2`}>
               <span className="truncate">
                 <span className="font-medium text-ink">{l.login}</span>
                 <span className="block truncate text-xs text-ink-subtle">{[l.email, l.blog, l.twitter && `@${l.twitter}`].filter(Boolean).join(' · ') || 'no public contact'}</span>

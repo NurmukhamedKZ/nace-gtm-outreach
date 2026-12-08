@@ -60,7 +60,7 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<Re
           {queue.map((l, i) => (
             <li key={l.id}>
               {tab === 'drafted' && integration[i] && !integration[i - 1] && (
-                <h2 className="border-b border-hairline bg-surface-2 px-3 py-1">Integration · {integration.filter(Boolean).length}</h2>
+                <h2 className="mb-0 border-b border-hairline bg-surface-2 px-3 py-1 font-sans text-xs font-semibold text-ink-subtle">Integration · {integration.filter(Boolean).length}</h2>
               )}
               <Link href={`/?q=${tab}&lead=${l.id}`} aria-current={l.id === lead?.id} className="block border-b border-l-2 border-b-hairline border-l-transparent px-3 py-2 hover:bg-surface-2 aria-[current=true]:border-l-ink-muted aria-[current=true]:bg-surface-3">
                 <span className="flex items-center gap-2">

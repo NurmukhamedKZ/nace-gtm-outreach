@@ -13,7 +13,7 @@ const HAS_DRAFT = `l.status!='skipped' AND ${CLIENT} AND EXISTS (SELECT 1 FROM d
 const HAS = (type: string) => `${CLIENT} AND EXISTS (SELECT 1 FROM events e WHERE e.lead_id=l.id AND e.type='${type}')`
 
 function Bar({ value, max }: { value: number; max: number }) {
-  return <span className="block h-2 w-full rounded-sm bg-surface-2"><span className="block h-2 rounded-sm bg-ink" style={{ width: `${max ? Math.min(100, (value / max) * 100) : 0}%` }} /></span>
+  return <span className="block h-2 w-full rounded-sm bg-surface-3"><span className="block h-2 rounded-sm bg-ink" style={{ width: `${max ? Math.min(100, (value / max) * 100) : 0}%` }} /></span>
 }
 
 function Stat({ title, value, note, hint }: { title: string; value: string; note?: React.ReactNode; hint?: string }) {

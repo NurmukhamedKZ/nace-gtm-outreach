@@ -112,7 +112,7 @@ export function DraftPane({ lead, draft, claims, mode, suppressed, tab, prev, ne
               return (
                 <span key={i} tabIndex={0} className={`group relative rounded-sm ${COLOR[claims[s.claims[0]].kind]}`}>
                   {s.text}
-                  <span className="popover absolute top-full left-0 z-10 hidden w-72 text-xs leading-4 whitespace-normal no-underline group-hover:block group-focus-within:block">
+                  <span className="popover absolute top-full left-0 z-10 hidden w-72 text-xs leading-4 whitespace-normal group-hover:block group-focus-within:block">
                     {s.claims.map((n) => (
                       <span key={n} className="block">
                         <b>{claims[n].source}</b>

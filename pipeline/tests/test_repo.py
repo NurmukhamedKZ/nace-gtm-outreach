@@ -590,3 +590,16 @@ def test_the_role_is_written_when_a_lead_is_processed_and_survives_a_rescore(env
     monkeypatch.setenv("NACE_API_KEY", "test")
     run.main(["--rescore"])  # judges bob again and replaces drex_raw
     assert json.loads(rows(env, "SELECT drex_raw FROM leads WHERE login='bob'")[0]["drex_raw"])["role"] == role
+
+
+def test_recent_authors_come_from_commits_and_fall_back_to_the_contributor_list(monkeypatch):
+    def commit(login, kind="User"):
+        return {"author": {"login": login, "type": kind}}
+    pages = {"/repos/o/r/commits": [commit("ann"), commit("ci[bot]", "Bot"), commit("bob"), commit("ann"), {"author": None}],
+             "/repos/o/r/contributors": [{"login": "old", "type": "User"}]}
+    monkeypatch.setattr(github, "get", lambda path, params=None: pages[path])
+    now = rules.now_utc()
+    assert run.recent_authors("o/r", now) == ["ann", "bob"]
+    assert run.recent_authors("o/r", now, cap=1) == ["ann"]
+    pages["/repos/o/r/commits"] = []
+    assert run.recent_authors("o/r", now) == ["old"]

@@ -77,7 +77,7 @@ export default async function Insights() {
   return (
     <>
     <Header active="/insights" />
-    <main className="min-h-0 flex-1 overflow-auto">
+    <main className="page min-h-0 flex-1 overflow-auto">
     <div className="max-w-5xl space-y-6 p-4">
       <p className="text-xs text-ink-subtle">
         Data as of {new Date().toISOString().slice(11, 16)} UTC · {run.runs} pipeline {run.runs === 1 ? 'run' : 'runs'}

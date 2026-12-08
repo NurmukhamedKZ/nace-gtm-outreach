@@ -17,7 +17,7 @@ export default async function Repos({ searchParams }: { searchParams: Promise<Re
   return (
     <>
     <Header active="/repos" />
-    <main className="min-h-0 flex-1 overflow-auto">
+    <main className="page min-h-0 flex-1 overflow-auto">
     <div className="max-w-5xl p-4">
       {open && <AutoRefresh />}
       <form action={analyzeRepo} className="mb-2 flex items-center gap-2">

@@ -72,3 +72,9 @@
   .empty { @apply flex min-h-72 items-end rounded-lg p-4; background: #c9b8ad url(https://www.nace.ai/industries/art/hub.webp) center / cover; }
   .empty > p { @apply w-full rounded-lg bg-canvas px-5 py-4 font-serif text-lg text-ink; }
 }
+
+/* Space from the screen edges; on a wide screen the content is centred at 90rem. */
+:root { --gutter: max(clamp(1rem, 3vw, 3rem), (100% - 90rem) / 2); }
+.gutter { padding-inline: var(--gutter); }
+.page { padding-inline: calc(var(--gutter) - 1rem); padding-block: 0.5rem; } /* the pages pad 1rem themselves */
+.framed { margin: 1.25rem var(--gutter); border: 1px solid var(--color-hairline); border-radius: 4px; overflow: hidden; }

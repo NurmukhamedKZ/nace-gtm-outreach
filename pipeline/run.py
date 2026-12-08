@@ -228,7 +228,9 @@ def write_draft(model, template, product, channel, person, evidence, link, note=
     facts = yaml.safe_load((rules.ROOT / "pipeline/facts.yaml").read_text())
     prompt = (template["prompt"].replace("{product}", product).replace("{link}", link)  # same as the web preview
               + f'\n\n"{product}" above is an internal key: in the message call the product "{PRODUCT_NAMES[product]}".'
-              + "\nInvent nothing about the sender: no integrations, results or experience beyond having tried Drex.\n"
+              + "\nInvent nothing about the sender: no integrations or results. The only experience you may state is having tried"
+              + " the Drex decision model; never say or imply they tried any other product (Router, browser, documents,"
+              + " search, finance).\n"
               + "Say nothing about the code beyond what the quoted line shows: not what it does at run time, what it is"
                 " for or how the project uses it, unless the quote itself says so.\n"
               + note

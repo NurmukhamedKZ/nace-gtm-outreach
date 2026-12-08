@@ -13,3 +13,4 @@ blind_*.csv
 .vercel
 .env*
 *.log
+labeling/

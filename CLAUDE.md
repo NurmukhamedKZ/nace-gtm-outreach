@@ -10,7 +10,7 @@
 |---|---|---|---|
 | Part 1 | GitHub → outreach engine: находит разработчиков под продукты Nace, пишет черновики, дашборд с ревью, анализ любого репозитория. Только dry-run | `pipeline/`, `web/`, `db/` | готово и в проде; замеры качества отбора — `docs/eval.md` |
 | Part 2 | 52 growth-идеи, на русском, факты проверены | `deliverables/part2-growth-hacks.md` | готово (`deliverables/part2/` — сырые черновики, не цитировать) |
-| Part 3 | Топ-3 (№3 `drex-replay`, №32 `drex-compare`, №39+№15 каталоги) и 7-дневный план | `deliverables/part3-execution-plan.md` | готово |
+| Part 3 | Топ-3 (№1 площадки: №15+№39+№18а+№14; №2 `drex-replay`; №3 `drex-compare`) и 7-дневный план по площадкам | `deliverables/part3-execution-plan.md` | готово |
 
 Материалы защиты (не в git): `private/qa.md` — шпаргалка и чек-лист, `private/submission.html` — страница сдачи, опубликована как артефакт https://claude.ai/artifact/Fof1AWAQ7a5sGDKXhjSQ74.
 

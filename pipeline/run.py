@@ -992,6 +992,25 @@ def collect(conn, cfg, found, repo, staff, login, now):
         conn.commit()
 
 
+def recent_authors(full_name, now, cap=200):
+    """Who committed in the last half year, the latest first; a quiet repository gets its all-time contributors.
+    ponytail: looks at 2000 commits at most, a very busy repository is covered for less than half a year."""
+    found = {}
+    since = rules.iso(now - timedelta(days=180))
+    for page in range(1, 21):
+        batch = github.get(f"/repos/{full_name}/commits", {"since": since, "per_page": 100, "page": page})
+        for commit in batch:
+            author = commit.get("author") or {}
+            if author.get("login") and not rules.is_bot(author["login"], author.get("type")):
+                found[author["login"]] = None
+        if len(batch) < 100 or len(found) >= cap:
+            break
+    if not found:
+        found = {u["login"]: None for u in github.get(f"/repos/{full_name}/contributors", {"per_page": 100})
+                 if u.get("login") and not rules.is_bot(u["login"], u.get("type"))}
+    return list(found)[:cap]
+
+
 def analyze(conn, args, request_id, name, stats, shown):
     """One repository the user asked for. `shown` fills up into repo_requests.stats."""
     require_key(args)
@@ -1009,8 +1028,7 @@ def analyze(conn, args, request_id, name, stats, shown):
         raise ValueError("repository not found or not public") from None
     full_name = repo["full_name"]
     prs, issues = found.open_items(full_name)
-    contributors = [u["login"] for u in github.get(f"/repos/{full_name}/contributors", {"per_page": 100})
-                    if u.get("login") and not rules.is_bot(u["login"], u.get("type"))][:30]
+    contributors = recent_authors(full_name, now)
     staff = set()
     if repo["stars"] >= 1000:  # in a small repository the owner is the best lead
         owner = full_name.split("/")[0]
@@ -1084,7 +1102,7 @@ def serve_queue(conn, args, only=None):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--limit", type=int, help="drafts per run (default 30) or per repository (default 10)")
+    parser.add_argument("--limit", type=int, help="drafts per run or per repository (default 30)")
     target = parser.add_mutually_exclusive_group()
     target.add_argument("--repo", metavar="OWNER/NAME", help="analyze one repository")
     target.add_argument("--queue", action="store_true", help="analyze the repositories queued in the dashboard")
@@ -1097,7 +1115,7 @@ def main(argv=None):
     parser.add_argument("--no-llm", action="store_true", help="no model calls, leads stay 'new'")
     args = parser.parse_args(argv)
 
-    args.limit = args.limit if args.limit is not None else 10 if args.repo or args.queue else 30
+    args.limit = args.limit if args.limit is not None else 30
 
     conn = db.connect()
     CONTRIBUTORS.clear()

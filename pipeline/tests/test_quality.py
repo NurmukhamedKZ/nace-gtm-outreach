@@ -1,5 +1,6 @@
 """Lead selection: false signals, vendors, dead repositories, the "uses, not provides" gate, rescoring."""
 import json
+import re
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -389,3 +390,112 @@ def test_rescore_refuses_to_run_without_drex_or_as_a_dry_run(env, monkeypatch, a
     with pytest.raises(llm.Fatal):
         run.main(argv)
     assert rows(env, "SELECT status FROM leads") == [{"status": "drafted"}]
+
+
+# --- evidence from where the thing is used ---
+
+def test_usages_are_where_the_imported_names_are_called():
+    code = ["from litellm import Router, completion as ask", "", "# Router is great", "def f():",
+            "    return ask(model=m)", "r = Router(x)"]
+    assert rules.usages(code, [("S", "litellm")]) == ([4, 5], True)
+    assert rules.usages(code[:2], [("S", "litellm")]) == ([0], False)
+    assert rules.usages(["import faiss", "i = faiss.IndexFlatL2(8)"], [("S", "faiss-cpu")]) == ([1], True)
+    assert rules.usages(['import { T } from "@typesafe-ai/sdk"', "new T()"], [("S", "@typesafe-ai/sdk")]) == ([1], True)
+    assert rules.usages(["from google.cloud import documentai", "documentai.Client()"],
+                        [("S", "google-cloud-documentai")]) == ([1], True)
+    assert rules.usages(["x = litellm_like()"], [("S", "litellm")]) == ([], False)
+    for code in (["from litellm import (", "    Router,", ")", "Router(x)"],
+                 ["from litellm import completion  # noqa: F401", "completion(m)"]):
+        assert rules.usages(code, [("S", "litellm")]) == ([len(code) - 1], True)
+    for code in (["import {", "  T,", '} from "@typesafe-ai/sdk"', "new T()"],
+                 ['const { T } = require("@typesafe-ai/sdk")', "new T()"]):
+        assert rules.usages(code, [("S", "@typesafe-ai/sdk")]) == ([len(code) - 1], True)
+    assert rules.usages(["import litellm", "x" * 600 + " litellm.completion()"], [("S", "litellm")]) == ([0], False)
+
+
+def test_what_to_look_for_comes_from_the_signal_line():
+    dependency = {"kind": "dependency", "ref": "pyproject.toml", "snippet": '"litellm>=1",', "product": "router"}
+    assert rules.wanted(CFG, [dependency]) == [("S", "litellm")]
+    star = {"kind": "stargazer", "ref": "o/r", "snippet": "starred", "product": "router"}
+    assert ("S", "litellm") in rules.wanted(CFG, [star])
+
+
+@pytest.mark.parametrize("line", ['completion(api_key="abcdef1234567890")', "KEY = 'sk-proj-abcdefghijklmnop'",
+                                  '"password": "hunter2hunter2",', "client(AKIAABCDEFGHIJKLMNOP)"])
+def test_keys_in_public_code_are_not_passed_on(line):
+    assert "<redacted>" in rules.redact(line)
+    assert not re.search("abcdef|hunter2|ABCDEF", rules.redact(line))
+
+
+def test_ordinary_code_is_not_redacted():
+    for line in ('completion(model="gpt-4o", max_tokens=100)', "key = os.environ['OPENAI_API_KEY']"):
+        assert rules.redact(line) == line
+
+
+DEPENDENCY = {"repo": "a/b", "kind": "dependency", "ref": "requirements.txt", "snippet": "litellm", "product": "router",
+              "strength": "S", "url": "u"}
+USING = {"requirements.txt": "litellm\n", "svc/worker.py": "from litellm import completion\n\ncompletion(model=m)\n",
+         "tests/test_x.py": "from litellm import completion\ncompletion()\n", "other.py": "print(1)\n"}
+
+
+def picks(monkeypatch, *quotes):
+    """Haiku that quotes the first of `quotes` present in the sources it is shown; records the prompts."""
+    prompts = []
+
+    def chat(model, prompt):
+        prompts.append(prompt)
+        found = next((q for q in quotes if q in prompt.split("SOURCE s1", 1)[1]), None)
+        return json.dumps({"evidence": [{"source": "s1", "quote": found}] if found else []})
+
+    monkeypatch.setattr(llm, "chat", chat)
+    return prompts
+
+
+def test_evidence_comes_from_the_file_that_uses_the_package(monkeypatch):
+    Hub(monkeypatch).files = {"a/b": USING}
+    prompts = picks(monkeypatch, "completion(model=m)")
+    [found] = run.extract_evidence(CFG, "router", [DEPENDENCY])
+    assert (found["file"], found["line"], found["repo"]) == ("svc/worker.py", 3, "a/b")
+    assert found["url"] == "https://github.com/a/b/blob/s/svc/worker.py#L3"
+    assert len(prompts) == 1 and "tests/test_x.py" not in prompts[0]
+
+
+@pytest.mark.parametrize("archive", [None, b"not a tarball", "403", "model finds nothing", "nothing uses it"])
+def test_evidence_falls_back_to_the_signals_own_file(monkeypatch, archive):
+    hub = Hub(monkeypatch)
+    hub.files = {"a/b": USING if archive != "nothing uses it" else {"requirements.txt": "litellm\n"}}
+    if archive in (None, b"not a tarball"):
+        monkeypatch.setattr(run.github, "tarball", lambda name: archive)
+    if archive == "403":
+        def limited(name):
+            raise http_error(403)
+        monkeypatch.setattr(run.github, "tarball", limited)
+    picks(monkeypatch, *(["litellm"] if archive == "model finds nothing" else ["completion(model=m)", "litellm"]))
+    if archive == "model finds nothing":
+        prompts = picks(monkeypatch)
+        assert run.extract_evidence(CFG, "router", [DEPENDENCY]) == [] and len(prompts) == 2
+        return
+    [found] = run.extract_evidence(CFG, "router", [DEPENDENCY])
+    assert found["file"] == "requirements.txt" and "repo" not in found
+
+
+def test_a_diff_stays_the_source_for_a_pull_request(monkeypatch):
+    monkeypatch.setattr(run.github, "tarball", lambda name: pytest.fail("the author's own diff is the source"))
+    assert run.usage_sources(CFG, [DEPENDENCY | {"kind": "pr", "ref": "#1"}]) == []
+
+
+def test_a_letter_about_repository_code_does_not_call_it_theirs(env, monkeypatch):
+    hub = Hub(monkeypatch)
+    hub.commits = [commit("bob", 1)]
+    conn = db.connect(f"file:{env}/t.db")
+    now = datetime.now(timezone.utc)
+    db.save_repo(conn, {"full_name": "alice/gw", "description": "x", "stars": 1, "is_org": 1, "fork": 0,
+                        "archived": 0, "pushed_at": rules.iso(now)})
+    db.upsert_signal(conn, {"repo": "alice/gw", "login": "bob", "product": "router", "strength": "S",
+                            "kind": "dependency", "ref": "requirements.txt", "url": "u", "snippet": "litellm",
+                            "updated_at": rules.iso(now)})
+    monkeypatch.setattr(drex, "ask", lambda state: answers(0.9))
+    [item], _ = run.build_leads(conn, set(), set(), now)
+    assert run.process_lead(conn, CFG, *item, now) == "drafted"
+    assert 'never "your code"' in hub.prompt
+    assert "blob/s/app/llm.py#L2" in rows(env, "SELECT evidence FROM drafts")[0]["evidence"]

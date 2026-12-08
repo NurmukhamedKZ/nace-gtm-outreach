@@ -7,12 +7,14 @@
 """
 import argparse
 import base64
+import io
 import json
 import logging
 import os
 import random
 import secrets
 import sys
+import tarfile
 from datetime import timedelta
 from urllib.parse import quote
 
@@ -188,8 +190,68 @@ def sources_for(cfg, signals):
     return sources
 
 
+FRAGMENTS, FRAGMENT_CHARS = 3, 8000
+
+
+def code_context(cfg, full_name, signals):
+    """Up to three files of the repository that use what was found, cut around the use. The tarball is one request
+    and is only read in memory (untrusted data), no code search.
+    ponytail: a repository over 40 MB gives no context, read picked files through the API if those matter."""
+    blob = github.tarball(full_name)
+    if not blob:
+        return []
+    patterns = rules.wanted(cfg, signals)
+    own = {rules.signal_line(s)[0] for s in signals}
+    # a dependency list in a subfolder says where its code lives
+    folders = tuple(p.rpartition("/")[0] + "/" for p in own if p and "/" in p and rules.MANIFEST.search(p))
+    with tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz") as archive:
+        sha = archive.pax_headers.get("comment") or "HEAD"
+        members = {m.name.partition("/")[2]: m for m in archive.getmembers() if m.isfile()}
+        tree = [{"path": path, "type": "blob", "size": m.size} for path, m in members.items()]
+        # same choice of files as `--repo`, all of them; read in archive order, seeking back in a gzip is slow
+        order = {path: n for n, path in enumerate(rules.pick_files(tree, 0, len(tree)))}
+        found = []
+        for path, member in members.items():
+            if path not in order:
+                continue
+            lines = archive.extractfile(member).read().decode(errors="replace").splitlines()
+            used, called = rules.usages(lines, patterns)
+            if used:
+                rank = (not called, path not in own, not (folders and path.startswith(folders)), -len(used), order[path])
+                found.append((rank, path, lines, used))
+    sources = []
+    for rank, path, lines, used in sorted(found, key=lambda f: f[0])[:FRAGMENTS]:
+        lines = [rules.redact(x[:500]) for x in lines]
+        cut = rules.fragment(lines, used, FRAGMENT_CHARS // FRAGMENTS)
+        sources.append({"file": path, "url": f"https://github.com/{full_name}/blob/{sha}/{quote(path)}",
+                        "show": [x for _, x in cut], "repo": full_name,
+                        "lines": [x for x in cut if not rules.is_comment(x[1])]})
+    return sources
+
+
+def usage_sources(cfg, signals):
+    """Where the repository of the best signal (first in `signals`) uses what was found. [] on any trouble: the
+    signals' own sources then serve as before. A diff or an issue is the author's own text and stays the source."""
+    full_name = signals[0]["repo"] if signals else None
+    mine = [s for s in signals if s["repo"] == full_name and s["kind"] in ("code", "dependency", "contributor",
+                                                                          "stargazer")]
+    if not mine:
+        return []
+    try:
+        return code_context(cfg, full_name, mine)
+    except Exception as error:  # too big, gone, rate limit, broken archive: never a reason to lose the lead
+        log.info("no code context: %s", rules.describe(error))
+        return []
+
+
 def extract_evidence(cfg, product, signals):
-    sources = sources_for(cfg, signals)
+    # the places that use the thing first, the signals' own sources if that gives nothing
+    return (quoted_lines(product, usage_sources(cfg, signals))
+            or quoted_lines(product, sources_for(cfg, signals)))
+
+
+def quoted_lines(product, sources):
+    """The lines of `sources` the model says show the problem, each checked to be really there."""
     if not sources:
         return []
     blocks = "\n\n".join(f"SOURCE s{i} ({s['file']}):\n" + "\n".join(s.get("show") or [x for _, x in s["lines"]])
@@ -214,7 +276,8 @@ def extract_evidence(cfg, product, signals):
             continue  # the model made the quote up, or it only declares something
         evidence.append({"id": f"e{len(evidence) + 1}", "file": source["file"], "line": line[0], "quote": quote,
                          "url": source["url"] + (f"#L{line[0]}" if line[0] else ""),
-                         "why_relevant": item.get("why_relevant")})
+                         "why_relevant": item.get("why_relevant")}
+                        | ({"repo": source["repo"]} if source.get("repo") else {}))
     return evidence
 
 
@@ -367,7 +430,8 @@ def process_lead(conn, cfg, login, signals, group, repo, now):
     before = dict(llm.meter)
     note = ""
     # any of their signals may end up in EVIDENCE, not only the best one
-    contributed = next((s["repo"] for s in signals if s["kind"] == "contributor"), None)
+    contributed = next((s["repo"] for s in signals if s["kind"] == "contributor"), None) or \
+        next((e["repo"] for e in evidence if e.get("repo")), None)
     if contributed and contributed.split("/")[0].lower() == login.lower():
         note = f"{contributed} is the RECIPIENT's own repository.\n"
     elif contributed:

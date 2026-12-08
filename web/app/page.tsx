@@ -137,7 +137,7 @@ async function Detail({ lead, tab, mode, prev, next }: { lead: Lead; tab: string
         </div>
 
         <DraftPane
-          key={lead.id}
+          key={`draft-${lead.id}`}
           lead={{ id: lead.id, status: lead.status, label: lead.human_label, email: lead.email, contacted: !!lead.contacted_at, rejectReason: lead.reject_reason }}
           draft={draft ? { id: draft.id, channel: draft.channel, subject: draft.subject ?? '', body: draft.body, targetUrl: safeUrl(draft.target_url), edited: !!draft.edited, model: draft.model } : null}
           claims={claims}
@@ -148,7 +148,7 @@ async function Detail({ lead, tab, mode, prev, next }: { lead: Lead; tab: string
           next={next}
         />
 
-        <details key={lead.id} className="border-t border-hairline pt-3">
+        <details key={`details-${lead.id}`} className="border-t border-hairline pt-3">
           <summary className="text-ink-subtle hover:text-ink">Details</summary>
           <div className="mt-3 space-y-4">
             <div className="text-ink-subtle">

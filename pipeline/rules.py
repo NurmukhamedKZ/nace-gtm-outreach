@@ -168,13 +168,8 @@ def scan_weak(cfg, text):
 
 def still_a_signal(cfg, signal):
     """Would today's rules still record this stored signal? Issues and stars do not rest on a line of code."""
-    kind, snippet = signal["kind"], signal["snippet"] or ""
-    if kind in ("code", "dependency"):
-        path, line = signal["ref"], snippet
-    elif kind in ("pr", "contributor"):  # "path:line", then the text
-        head, _, rest = snippet.partition("\n")
-        path, line = head.rpartition(":")[0], rest.split("\n")[0]
-    else:
+    path, line = signal_line(signal)
+    if path is None:
         return True
     if ARTIFACT.search(path):
         return False
@@ -226,6 +221,116 @@ def rank_hits(hits):
     often = Counter(h["product"] for h in hits)
     return sorted(hits, reverse=True,
                   key=lambda h: (WEIGHT[h["strength"]], not MANIFEST.search(h["path"]), often[h["product"]]))
+
+
+# --- code context: where the found thing is really used ---
+
+IMPORT_NAMES = {"faiss-cpu": "faiss", "marker-pdf": "marker", "amazon-textract": "textract", "guardrails-ai": "guardrails",
+                "llama-cpp-python": "llama_cpp", "python-quickbooks": "quickbooks", "google-cloud-documentai": "documentai"}
+
+
+def signal_line(signal):
+    """(path, line of code) behind a signal that rests on one, as discovery stored it."""
+    kind, snippet = signal["kind"], signal["snippet"] or ""
+    if kind in ("code", "dependency"):
+        return signal["ref"], snippet
+    if kind in ("pr", "contributor"):  # "path:line", then the text
+        head, _, rest = snippet.partition("\n")
+        return head.rpartition(":")[0], rest.split("\n")[0]
+    return None, None
+
+
+def wanted(cfg, signals):
+    """What to look for in the code: ("S", package) and ("M", pattern) behind the signals, or,
+    for a signal without a line (stargazer, config file), everything of its product."""
+    found = set()
+    for signal in signals:
+        path, line = signal_line(signal)
+        match = match_line(cfg, path, line) if path else None
+        if match:
+            found.add((match[0], match[2]))
+    if not found:
+        for signal in signals:
+            spec = cfg["products"].get(signal["product"], {})
+            found |= {("S", p) for p in spec.get("strong", [])} | {("M", p) for p in spec.get("medium", [])}
+    return sorted(found)
+
+
+SECRET = re.compile(r"""(?i)((?:key|token|secret|passw(?:or)?d)\w*["']?\s*[:=]\s*["'])[^"'\s]{8,}"""
+                    r"""|(\bbearer\s+)[\w.~+/=-]{16,}"""
+                    r"""|(://[^/\s:@"']+:)[^@/\s"']+(?=@)"""  # postgres://user:password@host
+                    r"""|\b(?:sk-|sk_live_|sk_test_|ghp_|github_pat_|hf_|tvly-|gsk_|AKIA|xox[bp]-|AIza|eyJ)[\w.-]{12,}""")
+SECRET_NAME = re.compile(r"(?i)api_?key|secret|passw|(?:access|auth)_?token")
+
+
+def redact(line):
+    """Public code sometimes carries a real key: it must not travel on into models, the database or a letter."""
+    line = SECRET.sub(lambda m: (m[1] or m[2] or m[3] or "") + "<redacted>", line)
+    if SECRET_NAME.search(line):  # os.getenv("API_KEY", "the-real-one-9f3a...")
+        line = re.sub(r"""(["'])(?=[^"'\s]*\d)[^"'\s]{16,}\1""", r"\1<redacted>\1", line)
+    return line
+
+
+def imported(lines, i):
+    """(names bound by the import at line i, the lines it spans): also multi-line and require() imports."""
+    start = end = i
+    if lines[i].lstrip().startswith("}"):  # the last line of a multi-line JS import
+        while start > 0 and i - start < 30 and "{" not in lines[start]:
+            start -= 1
+    elif lines[i].rstrip().endswith("("):
+        while end < len(lines) - 1 and end - i < 30 and ")" not in lines[end]:
+            end += 1
+    text = " ".join(re.split(r"\s#|\s//", x[:500])[0] for x in lines[start:end + 1])
+    clause = re.search(r"(?:const|let|var)\s+(.+?)=\s*(?:await\s+)?(?:require|import)\(", text) \
+        or re.search(r"\bimport\b\s*(.+?)(?:\bfrom\b|$)", text)
+    words = [re.findall(r"\w+", part) for part in (clause[1].split(",") if clause else [])]
+    return {w[-1] for w in words if w}, range(start, end + 1)  # "A as B" binds B
+
+
+def needles(patterns):
+    """A plain word of each pattern, lower case: a file without any of them need not go through the regexes."""
+    return {max(re.findall(r"\w+", IMPORT_NAMES.get(p, p).replace("-", " ")), key=len).lower() for _, p in patterns}
+
+
+def usages(lines, patterns):
+    """(indexes of the lines that use one of the patterns, True if more than an import was found)."""
+    names, imports, spans, used = set(), [], set(), []
+    packages = [IMPORT_NAMES.get(p, p) for level, p in patterns if level == "S"]
+    # a minified or generated line would only slow the regexes down
+    code = [(i, line) for i, line in enumerate(lines) if len(line) <= 500 and not is_comment(line)]
+    for i, line in code:
+        for package in packages:
+            if package.startswith("@"):
+                hit = re.search(rf"""(?:from\s+|require\(|import\()\s*["']{re.escape(package)}""", line)
+            else:
+                module = "[._]".join(map(re.escape, re.split(r"[-_]", package)))
+                hit = re.match(rf"""\s*(?:from\s+{module}\b|import\s+{module}\b|from\s+[\w.]+\s+import\s+{module}\b)""",
+                               line, re.I) or re.search(rf"""(?:from\s+|require\()["']{re.escape(package)}["'/]""", line)
+            if hit:
+                bound, span = imported(lines, i)
+                names |= bound
+                spans |= set(span)
+                imports.append(i)
+    bound = re.compile(rf"\b(?:{'|'.join(map(re.escape, names))})\b") if names else None
+    for i, line in code:
+        if i in spans or line.lstrip().startswith(("import ", "from ")) or is_declaration(line):
+            continue
+        if (bound and bound.search(line)) or any(level == "M" and find(p, line) for level, p in patterns):
+            used.append(i)
+    return (used, True) if used else (imports, False)
+
+
+def fragment(lines, indexes, budget):
+    """The code around up to three usages, as (line number, text), within `budget` characters."""
+    keep = sorted({j for i in indexes[:3] for j in range(max(0, i - 8), min(len(lines), i + 14))})
+    out, size = [], 0
+    for j in keep:
+        text = lines[j][:200]
+        size += len(text) + 1
+        if size > budget:
+            break
+        out.append((j + 1, text))
+    return out
 
 
 # --- filter ---

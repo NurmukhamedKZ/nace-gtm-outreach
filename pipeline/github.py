@@ -3,7 +3,7 @@ import logging
 import os
 import subprocess
 import time
-from functools import cache
+from functools import cache, lru_cache
 
 import httpx
 
@@ -60,6 +60,23 @@ def request(method, path, **kwargs):
 def get(path, params=None, accept=None):
     response = request("GET", path, params=params, headers={"Accept": accept} if accept else None)
     return [] if response.status_code == 204 else response.json()  # 204: contributors of an empty repository
+
+
+MAX_TARBALL = 40_000_000
+
+
+@lru_cache(maxsize=1)  # `--repo` judges many people of one repository in a row
+def tarball(full_name):
+    """The default branch as .tar.gz bytes, or None if it is too big or slow to download for one lead.
+    ponytail: no rate limit retry here, a failed lead is retried by the next run."""
+    started, data = time.monotonic(), bytearray()
+    with client().stream("GET", f"/repos/{full_name}/tarball") as response:
+        response.raise_for_status()
+        for chunk in response.iter_bytes():
+            data += chunk
+            if len(data) > MAX_TARBALL or time.monotonic() - started > 60:
+                return None
+    return bytes(data)
 
 
 def search_code(query):

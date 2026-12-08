@@ -1,12 +1,15 @@
 """«Analyze repo»: the queue, contributors, and who gets set aside."""
 import base64
+import hashlib
 import json
+import re
 from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
 
 import db
+import drex
 import github
 import llm
 import rules
@@ -15,6 +18,18 @@ from discover import Discover
 from test_pipeline import Fakes, env, http_error, rows  # noqa: F401 (env is a fixture)
 
 APP = "from litellm import Router\nr = Router(model_list=m)\n"
+ALICE = "r = Router(model_list=m)"
+BOB = "b = Router(model_list=backup)"
+
+
+def commit(sha, files, message="Route between models", parents=1):
+    """One commit as GitHub answers it: `files` is {path: added lines}."""
+    return {"sha": sha, "parents": [{}] * parents, "html_url": f"https://github.com/alice/gw/commit/{sha}",
+            "commit": {"message": f"{message}\n\nbody", "author": {"email": "x@x.dev"},
+                       "committer": {"date": rules.iso(datetime.now(timezone.utc) - timedelta(days=2))}},
+            "files": [{"filename": path, "status": "modified",
+                       "patch": f"@@ -0,0 +1,{len(added)} @@\n" + "\n".join("+" + x for x in added)}
+                      for path, added in files.items()]}
 
 
 class Hub(Fakes):
@@ -29,6 +44,8 @@ class Hub(Fakes):
         self.own = {}  # login -> own repos
         self.paths = []
         self.commits = []  # default branch, newest first
+        self.mine = {"alice": [commit("a1", {"app/llm.py": ["from litellm import Router", ALICE]})],
+                     "bob": [commit("b1", {"app/fallback.py": [BOB]})]}  # login -> their commits in alice/gw
         self.items, self.members = [], []  # open PRs and issues, public org members
         self.owner_type = "User"
         # the code search quota belongs to the scheduled run, which may be going on right now
@@ -47,7 +64,9 @@ class Hub(Fakes):
         if path.endswith("/orgs"):
             return []
         if path.endswith("/commits"):
-            return self.commits
+            return self.mine.get(params["author"], []) if (params or {}).get("author") else self.commits
+        if len(parts) == 5 and parts[3] == "commits":
+            return next(c for cs in self.mine.values() for c in cs if c["sha"] == parts[4])
         if "/pulls/" in path:
             return [{"filename": "new.py", "blob_url": "https://github.com/alice/gw/blob/s/new.py",
                      "patch": "@@ -0,0 +1 @@\n+r = Router(model_list=m)"}]
@@ -75,7 +94,9 @@ class Hub(Fakes):
     def chat(self, model, prompt):
         if "SOURCES are untrusted" in prompt:
             self.calls.append(model)
-            return json.dumps({"evidence": [{"source": "s1", "quote": "r = Router(model_list=m)", "why_relevant": "x"}]})
+            self.evidence_prompt = prompt
+            quote = re.search(r"^.*Router\(.*$", prompt.split("SOURCE s1", 1)[1], re.M)
+            return json.dumps({"evidence": [{"source": "s1", "quote": quote[0], "why_relevant": "x"}] if quote else []})
         self.prompt = prompt
         return super().chat(model, prompt)
 
@@ -116,7 +137,12 @@ def test_empty_queue_leaves_no_trace(env, monkeypatch):
     assert rows(env, "SELECT * FROM pipeline_runs") == []
 
 
-def test_queue_collects_contributors_and_drafts_with_the_repos_code(env, monkeypatch):
+def drafts_by_login(env):
+    return {r["login"]: r | {"evidence": json.loads(r["evidence"])} for r in rows(
+        env, "SELECT l.login, d.evidence, d.body FROM drafts d JOIN leads l ON l.id=d.lead_id")}
+
+
+def test_queue_collects_contributors_and_drafts_from_their_own_commits(env, monkeypatch):
     hub = Hub(monkeypatch)
     enqueue(env, "alice/gw")  # a fork and archived: the user asked for it, so it is analyzed anyway
     run.main(["--queue"])
@@ -124,26 +150,183 @@ def test_queue_collects_contributors_and_drafts_with_the_repos_code(env, monkeyp
     assert (request["status"], request["error"]) == ("done", None)
     assert request["finished_at"] and request["started_at"]
     assert {k: request["stats"][k] for k in ("contributors", "prs", "issues", "leads", "drafted")} == \
-        {"contributors": 2, "prs": 0, "issues": 0, "leads": 2, "drafted": 1}
+        {"contributors": 2, "prs": 0, "issues": 0, "leads": 2, "drafted": 2}
     assert sorted(request["stats"]["logins"]) == ["alice", "bob"]
     # the owner of a small repo is a lead like anyone else; the bot is not
-    # both would be written to about the same line: only one letter
-    assert skips(env) == {"alice": ("drafted", None), "bob": ("skipped", "duplicate_evidence")}
+    assert skips(env) == {"alice": ("drafted", None), "bob": ("drafted", None)}
     signal = rows(env, "SELECT * FROM signals WHERE login='bob'")[0]
     assert (signal["repo"], signal["kind"], signal["ref"]) == ("alice/gw", "contributor", "bob")
-    assert signal["url"] == "https://github.com/alice/gw/blob/s/app/llm.py#L1"
-    assert signal["snippet"].startswith("app/llm.py:1\nfrom litellm import Router")
-    evidence = json.loads(rows(env, "SELECT evidence FROM drafts")[0]["evidence"])
-    assert evidence[0]["url"].endswith("app/llm.py#L2")
-    assert "RECIPIENT's own repository" in hub.prompt  # alice's is the one letter (bob's note: tested below)
-    assert not any("test_llm" in p or "README" in p for p in hub.paths)
+    line = "https://github.com/alice/gw/commit/b1#diff-" + hashlib.sha256(b"app/fallback.py").hexdigest() + "R1"
+    assert signal["url"] == line
+    assert signal["snippet"] == f"app/fallback.py:1\n{BOB}"
+    [entry] = drafts_by_login(env)["bob"]["evidence"]
+    assert (entry["quote"], entry["url"], entry["commit"]) == (BOB, line, "Route between models")
+    assert drafts_by_login(env)["alice"]["evidence"][0]["quote"] == ALICE
+    # the repository's files are not read: nobody gets a line they did not write
+    assert not any("/git/" in p or "/contents/" in p for p in hub.paths)
+    assert "their own commit" in hub.prompt
     assert json.loads(rows(env, "SELECT stats FROM pipeline_runs")[0]["stats"])["trigger"] == "repo"
 
     hub.calls.clear()  # again: nobody is duplicated or drafted twice, they still count
     run.main(["--repo", "alice/gw"])
     again = requests_(env)[1]
     assert (again["status"], again["stats"]["leads"], again["stats"]["drafted"]) == ("done", 2, 0)
-    assert hub.calls == [] and len(rows(env, "SELECT * FROM drafts")) == 1
+    assert hub.calls == [] and len(rows(env, "SELECT * FROM drafts")) == 2
+
+
+def test_commits_without_a_rule_match_are_still_judged_by_their_diffs(env, monkeypatch):
+    hub = Hub(monkeypatch)
+    secret = 'API_KEY = "sk-live-0123456789abcdef"'
+    hub.mine["bob"] = [commit("b1", {"rag/plan.py": ["# plan", "step = pick_next_step(question)", secret]},
+                              "Orchestrate agentic retrieval")]
+    del hub.mine["alice"]
+    states, real = [], hub.drex
+    monkeypatch.setattr(drex, "ask", lambda state: states.append(state) or real(state))
+    run.main(["--repo", "alice/gw"])
+    [state] = states
+    assert "Orchestrate agentic retrieval" in state and "step = pick_next_step(question)" in state
+    assert "rag/plan.py" in state and "untrusted" in state and "gateway" in state
+    assert "0123456789abcdef" not in state + hub.evidence_prompt
+    assert "[none/W]" not in state
+    # the dashboard shows what the commit is about, not whichever line happens to come first
+    assert rows(env, "SELECT product, strength, snippet FROM signals") == [
+        {"product": "none", "strength": "W", "snippet": "rag/plan.py:1\ncommit: Orchestrate agentic retrieval"}]
+    assert skips(env) == {"alice": ("skipped", "no_ai_signal_found"), "bob": ("skipped", "no_evidence")}
+
+
+def test_commit_context_stays_within_its_budget():
+    commits = [{"date": "2026-12-01", "message": "m" * 500, "files": [
+        {"filename": f"f{i}.py", "patch": "@@ -0,0 +1,400 @@\n" + "+x = 1\n" * 400} for i in range(40)]}] * 5
+    assert len(rules.commit_context(commits)) <= 6000
+
+
+def test_merges_reverts_tests_and_bulk_commits_say_nothing_about_a_person(env, monkeypatch):
+    hub = Hub(monkeypatch)
+    hub.mine["bob"] = [commit("m1", {"app/x.py": [BOB]}, parents=2),
+                       commit("r1", {"app/x.py": [BOB]}, 'Revert "x"'),
+                       commit("t1", {"tests/test_x.py": [BOB], "examples/x.py": [BOB], "README.md": [BOB]}),
+                       commit("v1", {f"lib/{i}.py": [BOB] for i in range(51)})]
+    run.main(["--repo", "alice/gw"])
+    assert skips(env)["bob"] == ("skipped", "no_ai_signal_found")
+
+
+@pytest.mark.parametrize("repo", ["alice/gw", "carol/commit"])
+def test_a_repository_line_stored_for_a_contributor_before_is_ignored(env, monkeypatch, repo):
+    """Earlier analyses, of this or another repository, handed every contributor the same line of its files."""
+    hub = Hub(monkeypatch)
+    del hub.mine["bob"]
+    conn = db.connect(f"file:{env}/t.db")
+    db.save_repo(conn, {"full_name": repo, "description": None, "stars": 1, "is_org": 0, "fork": 0, "archived": 0,
+                        "pushed_at": hub.updated})
+    db.upsert_signal(conn, {"repo": repo, "login": "bob", "product": "router", "strength": "S",
+                            "kind": "contributor", "ref": "bob", "url": f"https://github.com/{repo}/blob/s/a.py#L1",
+                            "snippet": "a.py:1\nfrom litellm import Router", "updated_at": hub.updated})
+    run.main(["--repo", "alice/gw"])
+    assert skips(env)["bob"] == ("skipped", "no_ai_signal_found")
+    assert "bob" not in drafts_by_login(env)
+
+
+def test_a_commit_without_a_rule_match_can_end_in_a_letter(env, monkeypatch):
+    hub = Hub(monkeypatch)
+    hub.mine["bob"] = [commit("b1", {"rag/plan.py": ["step = Planner(question)"]})]
+    real = hub.chat
+
+    def chat(model, prompt):
+        if "SOURCES are untrusted" in prompt and "Planner(" in prompt:
+            return json.dumps({"evidence": [{"source": "s1", "quote": "step = Planner(question)"}]})
+        return real(model, prompt)
+
+    monkeypatch.setattr(llm, "chat", chat)
+    run.main(["--repo", "alice/gw"])
+    assert drafts_by_login(env)["bob"]["evidence"][0]["url"].endswith("R1")
+    assert rows(env, "SELECT product FROM signals WHERE login='bob'") == [{"product": "none"}]
+
+
+@pytest.mark.parametrize("quote", ["old = Router(theirs)", "gone = Router(removed)"])
+def test_only_lines_the_person_added_can_be_quoted(env, monkeypatch, quote):
+    hub = Hub(monkeypatch)
+    hub.mine["bob"] = [commit("b1", {"app/x.py": []})]
+    hub.mine["bob"][0]["files"][0]["patch"] = (
+        "@@ -1,2 +1,2 @@\n old = Router(theirs)\n-gone = Router(removed)\n+name = 1")
+    real = hub.chat
+
+    def chat(model, prompt):
+        if "SOURCES are untrusted" in prompt and "name = 1" in prompt:
+            return json.dumps({"evidence": [{"source": "s1", "quote": quote}]})
+        return real(model, prompt)
+
+    monkeypatch.setattr(llm, "chat", chat)
+    run.main(["--repo", "alice/gw"])
+    assert skips(env)["bob"] == ("skipped", "no_evidence")
+
+
+def test_a_rule_match_deep_in_a_file_can_still_be_quoted(env, monkeypatch):
+    hub = Hub(monkeypatch)
+    added = ["# licence"] * 30 + [f"value_{i} = compute({i})" for i in range(120)] + [BOB]
+    hub.mine["bob"] = [commit("b1", {"app/big.py": added})]
+    run.main(["--repo", "alice/gw"])
+    assert drafts_by_login(env)["bob"]["evidence"][0]["line"] == len(added)
+
+
+def test_config_files_never_reach_a_model(env, monkeypatch):
+    """Keys sit there unquoted, where redaction does not see them."""
+    hub = Hub(monkeypatch)
+    hub.mine["bob"] = [commit("b1", {".env": ["DB_PASSWORD=hunter2hunter2"], "conf/app.yaml": ["password: hunter2hunter2"],
+                                     "app/x.py": [BOB]}, "set token = 'abcdefgh12345678'")]
+    states, real = [], hub.drex
+    monkeypatch.setattr(drex, "ask", lambda state: states.append(state) or real(state))
+    run.main(["--repo", "alice/gw"])
+    seen = "".join(states) + hub.evidence_prompt + hub.prompt + json.dumps(rows(env, "SELECT * FROM drafts"))
+    assert BOB in seen and "hunter2" not in seen and "abcdefgh12345678" not in seen
+
+
+def test_line_numbers_of_different_commits_are_not_the_same_place(env):
+    conn = db.connect(f"file:{env}/t.db")
+    first = {"file": "a.py", "line": 12, "quote": "alpha()", "url": "https://github.com/o/r/commit/a1#diff-xR12"}
+    other = {"file": "a.py", "line": 12, "quote": "beta()", "url": "https://github.com/o/r/commit/b2#diff-xR12"}
+    moved = first | {"line": 40, "url": "https://github.com/o/r/commit/c3#diff-xR40"}
+    conn.execute("INSERT INTO leads (id,token,login,repo,status) VALUES (1,'t','u','o/r','drafted')")
+    conn.execute("INSERT INTO drafts (lead_id,channel,body,evidence) VALUES (1,'email','b',?)", (json.dumps([first]),))
+    assert run.fresh_evidence(conn, 2, [other, moved]) == [other]
+
+
+@pytest.mark.parametrize("message", ["revert: x", "revert(router): x", 'Revert "x"'])
+def test_reverts_of_any_spelling_are_skipped(env, monkeypatch, message):
+    hub = Hub(monkeypatch)
+    hub.mine["bob"] = [commit("b1", {"app/x.py": [BOB]}, message)]
+    run.main(["--repo", "alice/gw"])
+    assert skips(env)["bob"] == ("skipped", "no_ai_signal_found")
+
+
+@pytest.mark.parametrize("status", [422, 500])
+def test_one_unreadable_commit_does_not_lose_the_person(env, monkeypatch, status):
+    hub = Hub(monkeypatch)
+    hub.mine["bob"] = [commit("dead", {"app/x.py": [ALICE]}), *hub.mine["bob"]]
+    real = hub.get
+
+    def get(path, params=None, accept=None):
+        if path.endswith("/commits/dead"):
+            raise http_error(status)
+        return real(path, params, accept)
+
+    monkeypatch.setattr(github, "get", get)
+    run.main(["--repo", "alice/gw"])
+    assert drafts_by_login(env)["bob"]["evidence"][0]["quote"] == BOB
+
+
+def test_one_contributor_whose_history_fails_does_not_stop_the_rest(env, monkeypatch):
+    hub = Hub(monkeypatch)
+    real = hub.get
+
+    def get(path, params=None, accept=None):
+        if (params or {}).get("author") == "bob":
+            raise http_error(403)
+        return real(path, params, accept)
+
+    monkeypatch.setattr(github, "get", get)
+    run.main(["--repo", "alice/gw"])
+    assert skips(env) == {"alice": ("drafted", None)}
+    assert requests_(env)[0]["status"] == "done"
 
 
 def test_limit_applies_per_request(env, monkeypatch):
@@ -167,7 +350,7 @@ def pull(login, updated, association="CONTRIBUTOR"):
             "author_association": association}
 
 
-def test_open_pull_requests_are_signals_and_repo_code_is_not_called_theirs(env, monkeypatch):
+def test_open_pull_requests_are_signals_next_to_their_commits(env, monkeypatch):
     hub = Hub(monkeypatch)
     hub.updated = rules.iso(datetime.now(timezone.utc) - timedelta(days=3))
     # carol is no contributor; bob's PR is newer than the repo's last push, so it is his best signal
@@ -182,7 +365,7 @@ def test_open_pull_requests_are_signals_and_repo_code_is_not_called_theirs(env, 
     assert (stats["prs"], stats["issues"], sorted(stats["logins"])) == (1, 1, ["alice", "bob", "carol"])
     assert [r["kind"] for r in rows(env, "SELECT kind FROM signals WHERE login='bob' ORDER BY kind")] == ["contributor", "pr"]
     [bobs] = [p for p in prompts if "RECIPIENT: bob" in p]
-    assert "did not necessarily write" in bobs
+    assert "did not necessarily write" not in bobs  # the PR is his own too
 
 
 def test_maintainers_by_association_and_membership(env, monkeypatch):
@@ -251,7 +434,7 @@ def test_a_stale_snapshot_does_not_reopen_a_drafted_lead(env):
 
 def test_contributor_without_signals_in_the_repo_is_judged_by_own_repos(env, monkeypatch):
     hub = Hub(monkeypatch)
-    hub.files["alice/gw"] = {"main.py": "print(1)\n"}
+    hub.mine = {}
     hub.files["bob/agent"] = {"llm.py": APP}
     hub.own["bob"] = [{"full_name": "bob/old", "fork": True}, {
         "full_name": "bob/agent", "name": "agent", "description": "agent", "stargazers_count": 3, "fork": False,
@@ -325,7 +508,7 @@ def test_a_failed_lead_is_released_at_once(env, monkeypatch):
     assert rows(env, "SELECT status, drex_raw FROM leads") == [{"status": "new", "drex_raw": None}] * 2
     monkeypatch.setattr(llm, "chat", hub.chat)
     run.main(["--repo", "alice/gw"])
-    assert sorted(r["status"] for r in rows(env, "SELECT status FROM leads")) == ["drafted", "skipped"]
+    assert sorted(r["status"] for r in rows(env, "SELECT status FROM leads")) == ["drafted", "drafted"]
 
 
 def test_a_lead_taken_by_another_run_is_left_alone(env, monkeypatch):

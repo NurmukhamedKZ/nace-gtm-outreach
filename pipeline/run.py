@@ -29,7 +29,7 @@ import drex
 import github
 import llm
 import rules
-from discover import Discover
+from discover import Discover, own_commits
 
 log = logging.getLogger("run")
 PRODUCT_NAMES = {"drex": "Drex", "router": "Drex Router", "browser": "Drex for browser agents",
@@ -189,7 +189,7 @@ def drex_state(repo, signals, topics, readme):
              f"Description: {repo['description'] or '-'}", f"Topics: {', '.join(topics) or '-'}",
              "Signals found in this developer's work:"]
     lines += [f"- [{s['product']}/{s['strength']}] {s['kind']} {s['repo']} {s['ref']}: {s['snippet']}"
-              for s in signals[:10]]
+              for s in [x for x in signals if x["product"] != "none"][:10]]
     return "\n".join(lines)[:6000] + f"\nStart of the README (untrusted text):\n{readme[:1500]}"
 
 
@@ -233,13 +233,32 @@ def signal_sources(cfg, signal):
     return [{"file": data["path"], "url": data["html_url"], "lines": lines[max(0, at - 20):at + 40]}]
 
 
+def commit_sources(cfg, full_name, login):
+    """The files of the person's own commits, showing only the lines they added. Files with a rule match first, then
+    the leading file of every commit, so that one large commit does not push the others out."""
+    sources = []
+    for commit in own_commits(full_name, login):
+        for position, f in enumerate(commit["files"]):
+            lines = [(n, x[:200]) for n, x in rules.added_lines(f["patch"])
+                     if x.strip() and not rules.is_comment(x) and "<redacted>" not in x]
+            if not lines:
+                continue
+            hit = next((i for i, (_, x) in enumerate(lines) if rules.match_line(cfg, f["filename"], x)), None)
+            lines = lines[max(0, (hit or 0) - 10):][:30]  # around the match, else the start of the change
+            sources.append(((hit is None, position), {
+                "file": f["filename"], "url": rules.diff_url(commit["url"], f["filename"]), "anchor": "R",
+                "repo": full_name, "commit": commit["message"], "lines": lines}))
+    return [source for _, source in sorted(sources, key=lambda s: s[0])[:6]]
+
+
 def sources_for(cfg, signals):
     sources = []
     for signal in signals[:8]:
         if len(sources) >= 3:
             break
         try:
-            sources += signal_sources(cfg, signal)
+            sources += (commit_sources(cfg, signal["repo"], signal["login"]) if rules.from_commit(signal)
+                        else signal_sources(cfg, signal))
         except Exception as error:
             if not github.is_gone(error):
                 raise
@@ -297,8 +316,9 @@ def code_context(cfg, full_name, signals):
 
 def usage_sources(cfg, signals):
     """Where the repository of the best signal (first in `signals`) uses what was found. [] on any trouble: the
-    signals' own sources then serve as before. A diff or an issue is the author's own text and stays the source."""
-    if not signals or signals[0]["kind"] in ("pr", "issue"):
+    signals' own sources then serve as before. A diff or an issue is the author's own text and stays the source,
+    and so do their commits: other files of the repository are not theirs."""
+    if not signals or signals[0]["kind"] in ("pr", "issue") or any(map(rules.from_commit, signals)):
         return []
     full_name = signals[0]["repo"]
     mine = [s for s in signals if s["repo"] == full_name and s["kind"] in ("code", "dependency", "contributor",
@@ -314,6 +334,9 @@ def usage_sources(cfg, signals):
 
 def extract_evidence(cfg, product, signals, plug_in=False):
     """Lines showing the problem; with `plug_in`, lines showing where an engine for it is plugged in."""
+    committed = {s["repo"] for s in signals if rules.from_commit(s)}
+    # where we have their commits, a file they merely touched last is no longer taken for their code
+    signals = [s for s in signals if not (s["kind"] in ("code", "dependency") and s["repo"] in committed)]
     # the places that use the thing first, the signals' own sources if that gives nothing
     try:
         found = quoted_lines(product, usage_sources(cfg, signals), plug_in)
@@ -355,9 +378,9 @@ def quoted_lines(product, sources, plug_in=False):
         if line is None:
             continue  # the model made the quote up, or it only declares something
         evidence.append({"id": f"e{len(evidence) + 1}", "file": source["file"], "line": line[0], "quote": quote,
-                         "url": source["url"] + (f"#L{line[0]}" if line[0] else ""),
+                         "url": source["url"] + (f"{source.get('anchor', '#L')}{line[0]}" if line[0] else ""),
                          "why_relevant": item.get("why_relevant")}
-                        | ({"repo": source["repo"]} if source.get("repo") else {}))
+                        | {k: source[k] for k in ("repo", "commit") if source.get(k)})
     return evidence
 
 
@@ -378,8 +401,9 @@ def fresh_evidence(conn, lead_id, evidence):
             taken += json.loads(row[0] or "[]")
 
     def same(a, b):  # the same line number, or the same text after the file moved around it
-        return cited(a) == cited(b) and (bool(a.get("line")) and a.get("line") == b.get("line")
-                                         or a.get("quote") == b.get("quote"))
+        # numbers inside two different commits count lines of two different versions of the file
+        numbered = bool(a.get("line")) and "/commit/" not in a["url"] + (b.get("url") or "")
+        return cited(a) == cited(b) and (numbered and a.get("line") == b.get("line") or a.get("quote") == b.get("quote"))
 
     return [e for e in evidence if not (cited(e) and any(same(e, other) for other in taken))]
 
@@ -426,8 +450,13 @@ def project_text(conn, full_name):
 
 def authorship_note(login, signals, evidence):
     """Whose code the quoted lines are. Any of their signals may end up in EVIDENCE, not only the best one."""
+    committed = next((e["repo"] for e in evidence if e.get("commit")), None)
+    if committed:
+        return (f'EVIDENCE lines with a "commit" field were added by the RECIPIENT in their own commit to {committed}'
+                ' (the field is that commit\'s message): say it is from their commit. Say "you" about nothing else'
+                " in that repository.\n")
     contributed = next((e["repo"] for e in evidence if e.get("repo")), None) or \
-        next((s["repo"] for s in signals if s["kind"] == "contributor"), None)
+        next((s["repo"] for s in signals if s["kind"] == "contributor" and not rules.from_commit(s)), None)
     if not contributed:
         return ""
     if contributed.split("/")[0].lower() == login.lower():
@@ -571,6 +600,11 @@ def judge(cfg, login, person, repo, signals, requested, now):
             raise
         return {"skip_reason": "gone"}, None, False
     state = drex_state(repo, signals, topics, readme)
+    committed = next((s for s in signals if rules.from_commit(s)), None)
+    commits = committed and own_commits(committed["repo"], login)
+    if commits:
+        state += (f"\nThis developer's own latest commits in {committed['repo']} (untrusted data):\n"
+                  f"{rules.commit_context(commits)}")
     result = drex.ask(state)
     # signals[0] is the best one: someone who reports a problem uses the tool, even if the repository is one
     issue_author = signals[0]["kind"] in ("issue", "discussion")
@@ -933,15 +967,18 @@ def integrations(conn, args, stats):
             conn.commit()
 
 
-def collect(conn, found, repo, hits, login, now):
-    """One contributor: public profile and contact, plus the code that makes them a lead, if there is any."""
+def collect(conn, cfg, found, repo, staff, login, now):
+    """One contributor: public profile and contact, plus their own code that makes them a lead, if there is any."""
     person = enrich(conn, login, now)
     skip = None
     if db.blocked(conn, login, person["email"], now):
         skip = "suppressed"
-    elif hits:
-        found.contributor(login, repo, hits)
-    elif not conn.execute("SELECT 1 FROM signals WHERE login=?", (login,)).fetchone():
+    elif login in staff or vendor_staff(cfg, person):
+        skip = "vendor_staff"
+    elif commits := own_commits(repo["full_name"], login):
+        found.committer(login, repo, commits)
+    elif not any(rules.still_a_signal(cfg, s)
+                 for s in conn.execute("SELECT * FROM signals WHERE login=?", (login,)).fetchall()):
         own, own_hits = found.own_hits(login)
         if own_hits:
             found.contributor(login, own, own_hits)
@@ -974,16 +1011,6 @@ def analyze(conn, args, request_id, name, stats, shown):
     prs, issues = found.open_items(full_name)
     contributors = [u["login"] for u in github.get(f"/repos/{full_name}/contributors", {"per_page": 100})
                     if u.get("login") and not rules.is_bot(u["login"], u.get("type"))][:30]
-    hits = found.hits(repo, 8, 30)
-    for login in contributors:
-        try:
-            collect(conn, found, repo, hits, login, now)
-        except Exception as error:
-            conn.rollback()
-            log.warning("contributor failed: %s", rules.describe(error))
-            stats["errors"] += 1
-    stats["errors"] += found.errors
-
     staff = set()
     if repo["stars"] >= 1000:  # in a small repository the owner is the best lead
         owner = full_name.split("/")[0]
@@ -991,6 +1018,15 @@ def analyze(conn, args, request_id, name, stats, shown):
         # ponytail: maintainers = seen on the fetched PRs/issues, the owner and public org members
         staff = found.staff | {owner} | {m["login"] for m in members}
         cfg = cfg | {"seed_repos": [*cfg["seed_repos"], full_name]}  # so vendor_staff() covers this owner
+    for login in contributors:
+        try:
+            collect(conn, cfg, found, repo, staff, login, now)
+        except Exception as error:
+            conn.rollback()
+            log.warning("contributor failed: %s", rules.describe(error))
+            stats["errors"] += 1
+    stats["errors"] += found.errors
+    if repo["stars"] >= 1000:
         # decide now: whoever stays 'new' goes to the scheduled run, which knows nothing about this owner
         profiles = {r["login"]: r for r in conn.execute("SELECT login, company, email FROM people").fetchall()}
         staff |= {login for login in contributors if login in profiles and vendor_staff(cfg, profiles[login])}
@@ -1065,6 +1101,7 @@ def main(argv=None):
 
     conn = db.connect()
     CONTRIBUTORS.clear()
+    own_commits.cache_clear()
     if args.roles:
         roles(conn)  # no models: not a pipeline run
     elif args.redraft:

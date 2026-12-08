@@ -47,7 +47,7 @@ def test_example_and_doc_paths(path):
 
 
 def stored(kind, ref, snippet):
-    return {"kind": kind, "ref": ref, "snippet": snippet, "repo": "a/b"}
+    return {"kind": kind, "ref": ref, "snippet": snippet, "repo": "a/b", "url": None, "login": "a"}
 
 
 @pytest.mark.parametrize("signal,ok", [
@@ -63,7 +63,9 @@ def stored(kind, ref, snippet):
     (stored("pr", "#2", "a/x.py:3\nr = Router(b)"), True),
     (stored("issue", "#3", "rate limit"), True),
     (stored("stargazer", "o/r", "starred o/r"), True),
-    (stored("contributor", "bob", "app.py:1\nfrom litellm import Router"), True),
+    (stored("contributor", "a", "app.py:1\nfrom litellm import Router"), True),  # their own repository
+    # a line of somebody else's files, handed to a contributor by an earlier analysis
+    (stored("contributor", "bob", "app.py:1\nfrom litellm import Router") | {"login": "bob"}, False),
 ])
 def test_stored_signals_are_checked_against_the_current_rules(signal, ok):
     assert rules.still_a_signal(CFG, signal) == ok

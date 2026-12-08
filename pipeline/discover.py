@@ -1,8 +1,10 @@
 """Sources of signals: seed repos, code search, stargazers, and one repository asked for by the user."""
 import base64
 import logging
+import re
 import sys
 from datetime import timedelta
+from functools import lru_cache
 from urllib.parse import quote
 
 import db
@@ -22,6 +24,48 @@ query($owner: String!, $name: String!) {
     }
   }
 }"""
+
+
+COMMITS, BULK = 5, 50
+
+
+@lru_cache(maxsize=64)  # `--repo` asks about the same person at discovery, scoring and evidence
+def own_commits(full_name, login):
+    """The person's latest commits in the repository, newest first, with only the files that can show their work,
+    secrets cut out. Merges and reverts bring back other people's lines.
+    ponytail: a commit of 50+ files is taken for a move or a vendored tree; a smaller move still counts as theirs."""
+    try:
+        listed = github.get(f"/repos/{full_name}/commits", {"author": login, "per_page": 20})
+    except Exception as error:
+        if not github.is_gone(error):
+            raise
+        return ()
+    own = [c for c in listed
+           if len(c.get("parents") or []) < 2 and not re.match(r"revert\b", c["commit"]["message"], re.I)]
+    commits = []
+    for item in own[:COMMITS]:
+        try:
+            data = github.get(f"/repos/{full_name}/commits/{item['sha']}")
+        except Exception as error:
+            status = getattr(getattr(error, "response", None), "status_code", 0)
+            if not (github.is_gone(error) or status >= 500):  # GitHub fails on some very large diffs
+                raise
+            continue
+        files = data.get("files") or []
+        if len(files) > BULK:
+            continue
+        kept = [{"filename": f["filename"], "status": f.get("status"),
+                 # one diff line stays one line, whatever separators it holds
+                 "patch": "\n".join(rules.redact(" ".join(x.splitlines())[:500]) for x in f["patch"].split("\n"))}
+                for f in files if f.get("patch") and rules.own_work(f["filename"])]
+        kept = [f for f in kept if any(x.strip() for _, x in rules.added_lines(f["patch"]))]
+        if not kept:
+            continue
+        kept.sort(key=lambda f: (not rules.AI_PATH.search(f["filename"]), not rules.CODE.search(f["filename"])))
+        message = item["commit"]["message"].strip().split("\n")[0]
+        commits.append({"url": item["html_url"], "date": item["commit"]["committer"]["date"],
+                        "message": rules.redact(message)[:100], "files": kept})
+    return tuple(commits)
 
 
 def repo_row(data, full_name=None):
@@ -182,6 +226,24 @@ class Discover:
             f"\nalso {h['path']}:{h['line']}: {h['text']}" for h in hits[1:3])
         self.add(login, repo=repo["full_name"], product=top["product"], strength=top["strength"],
                  kind="contributor", ref=login, url=top["url"], snippet=snippet, updated_at=repo["pushed_at"])
+
+    def committer(self, login, repo, commits):
+        """A signal from their own added lines: the strongest rule match, else just their newest work, which Drex
+        then reads as diffs."""
+        name = repo["full_name"].split("/")[1]
+        hits = [(hit, c) for c in commits if (hit := rules.scan_files(self.cfg, c["files"], own=name))]
+        if hits:
+            hit, commit = max(hits, key=lambda h: rules.WEIGHT[h[0]["strength"]])  # the newest of equals
+        else:
+            commit = commits[0]
+            path = commit["files"][0]["filename"]
+            number = next(n for n, x in rules.added_lines(commit["files"][0]["patch"]) if x.strip())
+            # shown in the dashboard: the commit's message says more than whichever line comes first
+            hit = {"strength": "W", "product": "none", "file": path, "line": number,
+                   "text": f"commit: {commit['message']}"}
+        self.add(login, repo=repo["full_name"], product=hit["product"], strength=hit["strength"], kind="contributor",
+                 ref=login, url=f"{rules.diff_url(commit['url'], hit['file'])}R{hit['line']}",
+                 snippet=f"{hit['file']}:{hit['line']}\n{hit['text'][:200]}", updated_at=commit["date"])
 
     # --- code search ---
 

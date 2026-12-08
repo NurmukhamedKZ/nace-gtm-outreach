@@ -1,6 +1,6 @@
 # Архитектура Part 1: GitHub → Nace outreach engine
 
-Пайплайн только читает GitHub и пишет черновики в базу. Модели вызываются по каскаду от дешёвой к дорогой, и до Sonnet доходят только лиды, которых пропустил Drex. Человек остаётся на каждом выходе наружу: дашборд ничего не отправляет сам, а клик по ссылке `/r/<token>` замыкает атрибуцию.
+Пайплайн только читает GitHub и пишет черновики в базу. Модели вызываются каскадом, и до генерации доходят только лиды, которых пропустил Drex. Человек остаётся на каждом выходе наружу: дашборд ничего не отправляет сам, а клик по ссылке `/r/<token>` замыкает атрибуцию.
 
 ## 1. Компоненты
 
@@ -8,10 +8,10 @@
 flowchart LR
     subgraph GH["GitHub (только чтение)"]
         SRC[("Публичные репо:<br/>PR, issues, код,<br/>зависимости, stargazers")]
-        CRON["GitHub Actions<br/>cron каждые 3 ч"]
     end
 
-    subgraph PIPE["pipeline/ (Python)"]
+    subgraph PIPE["pipeline/ (Python), на локальной машине"]
+        CRON["scripts/local-cron.sh<br/>каждые 3 ч"]
         CFG["signals.yaml — что искать<br/>facts.yaml — единственный<br/>источник цифр о Nace"]
         RUN["run.py<br/>discover → filter → enrich<br/>→ score → evidence → draft"]
     end
@@ -19,7 +19,7 @@ flowchart LR
     subgraph AI["Модели"]
         DREX["Nace Drex API<br/>/v1/systemone<br/>выбор продукта + fit"]
         HAIKU["OpenRouter · Haiku<br/>доказательства из кода"]
-        SONNET["OpenRouter · Sonnet<br/>текст письма"]
+        WRITER["OpenRouter · Haiku<br/>текст письма (DRAFT_MODELS)"]
     end
 
     DB[("Turso (SQLite в облаке)<br/>repos · people · signals · leads<br/>drafts · templates · events<br/>suppression · settings")]
@@ -35,7 +35,7 @@ flowchart LR
     CRON --> RUN
     CFG --> RUN
     RUN -->|"GET / GraphQL query"| SRC
-    RUN --> DREX & HAIKU & SONNET
+    RUN --> DREX & HAIKU & WRITER
     RUN <-->|"пишет лидов и черновики,<br/>читает шаблоны и suppression"| DB
     INBOX & LEADS & INS & TPL <--> DB
     TEAM(["Growth-команда"]) --> INBOX
@@ -51,12 +51,11 @@ flowchart LR
 ```mermaid
 sequenceDiagram
     autonumber
-    participant C as Cron (Actions)
+    participant C as local-cron.sh
     participant P as run.py
     participant G as GitHub API
     participant D as Drex
     participant H as Haiku
-    participant S as Sonnet
     participant DB as Turso
     participant U as Growth-команда (Inbox)
     participant L as Лид
@@ -74,8 +73,8 @@ sequenceDiagram
     P->>H: сниппеты + файл/дифф
     H-->>P: 1–3 evidence {file, line, quote, url}
     P->>DB: активный шаблон (продукт × канал)
-    P->>S: шаблон + EVIDENCE + FACTS + ссылка /r/token
-    S-->>P: {subject, body, claims}
+    P->>H: шаблон + EVIDENCE + FACTS + ссылка /r/token
+    H-->>P: {subject, body, claims}
     Note over P: проверка: claim = подстрока body,<br/>цифры только из FACTS/EVIDENCE,<br/>иначе 1 перегенерация
     P->>DB: lead = drafted, cost, latency
     U->>DB: Inbox: j/k, a (approve), r (reject + причина),<br/>1/0 (метка для precision)
@@ -99,4 +98,14 @@ sequenceDiagram
 | Цифры о Nace | `pipeline/facts.yaml` |
 | Метрики и слепая оценка | `pipeline/metrics.py`, `pipeline/export_blind.py` |
 | Дашборд | `web/app/` (Inbox `/`, `/leads`, `/insights`, `/templates`, `/r/[token]`) |
-| Cron | `.github/workflows/pipeline.yml` |
+| Расписание | `scripts/local-cron.sh` (workflow `.github/workflows/pipeline.yml` ждёт разблокировки аккаунта) |
+
+## Где промпты
+
+| Шаг | Где | Модель |
+|---|---|---|
+| Выбор продукта и «стоит ли писать» | `pipeline/drex.py` (`CHOICES`, `QUESTIONS`) | Drex |
+| Тот же вопрос без ключа Nace | `pipeline/drex.py` | Haiku |
+| Доказательства из кода | `pipeline/run.py`, `extract_evidence` | Haiku |
+| Шаблон письма и комментария | таблица `templates` (начальные тексты в `db/schema.sql`), правится в дашборде | Haiku |
+| Обвязка шаблона: имя продукта, запрет выдумывать, формат claims | `pipeline/run.py`, `write_draft` | Haiku |

@@ -1,5 +1,7 @@
 # Part 1: GitHub → Nace AI Outreach Engine (спека)
 
+_Актуализировано 2026-12-08 по коду. Схемы — `docs/architecture.md`, запуск — `README.md`._
+
 ## Цель
 
 Инструмент находит на GitHub разработчиков, у которых в коде **прямо сейчас** есть задача под один из продуктов Nace. Он выбирает, какой продукт им предложить, пишет персональное письмо или комментарий со ссылкой на конкретный код и ведёт всё через ревью в дашборде. Система работает сама 2–3 дня, и на защите показываем измеренные цифры, а не только демо.
@@ -13,46 +15,49 @@
 | Режим | Сначала dry-run. Живой пилот на 20–30 писем, только если рекрутер разрешит |
 | Отправка в live | Отправляет человек: кнопка «Open in Gmail» или «Open issue» с готовым текстом, затем «Mark sent». Автоматической отправки нет, о доставляемости не думаем |
 | От чьего имени | От своего, тон разработчика, который пробовал Drex. Одна строка P.S. о проекте с Nace |
-| Стек | Python-пайплайн в cron GitHub Actions (раз в 6 ч) → Turso (SQLite в облаке) ← Next.js на Vercel |
-| LLM | Через OpenRouter: Haiku извлекает доказательства из кода, Sonnet пишет черновики |
+| Стек | Python-пайплайн → Turso (SQLite в облаке) ← Next.js на Vercel. Запуск раз в 3 ч локальным циклом `scripts/local-cron.sh`; workflow GitHub Actions готов, но задания не стартуют из-за блокировки аккаунта по биллингу |
+| LLM | Через OpenRouter: Haiku извлекает доказательства из кода и пишет черновики (`DRAFT_MODELS`). Sonnet писал первую часть черновиков; заменён на Haiku из-за цены (~$0.016 против ~$0.001 за генерацию) |
 | Drex (dogfooding) | Nace API `/v1/systemone`: выбор продукта и fit score для лида |
 | Каналы MVP | Email и комментарий в GitHub issue/discussion. X/Twitter отложены |
 | Контакты | Только публичное из GitHub: email из профиля, блог, email автора коммита (только для лидов, прошедших скоринг) |
 | Атрибуция | `/r/<id>` → реферальная ссылка Nace. Ответы помечаем вручную. Детектор «Drex появился в коде» |
-| Дедлайн | 5 дней |
+| Дедлайн | 3 дня (сокращён с 5) |
 
 ## Архитектура
 
 ```
-GitHub Actions (cron 0 */6 * * *)
+scripts/local-cron.sh (раз в 3 ч)
   └─ pipeline/run.py
-       discover → filter → enrich → score(Drex) → evidence(Haiku) → draft(Sonnet)
+       discover → filter → enrich → score(Drex) → evidence(Haiku) → draft(Haiku)
                                    │
                                 Turso (libSQL)
                                    │
 Vercel: web/ (Next.js App Router)
-  /inbox  /leads  /insights  /templates   /r/[id] (лог клика + редирект)
+  /  (Inbox)  /leads  /insights  /templates   /r/<token> (лог клика + редирект)
 ```
 
 Структура репозитория:
 
 ```
-pipeline/        Python: run.py, github.py, drex.py, llm.py, db.py
+pipeline/        Python: run.py, discover.py, rules.py, github.py, drex.py, llm.py, db.py, metrics.py, export_blind.py
 pipeline/signals.yaml
 pipeline/facts.yaml       fact sheet о Nace (единственный источник цифр для черновиков)
+db/schema.sql             общая схема пайплайна и дашборда
 web/             Next.js
+scripts/local-cron.sh
 .github/workflows/pipeline.yml
 ```
 
 ## Пайплайн
 
 1. **discover**
-   - Стартовые репо (`litellm`, `ragflow`, `clickhouse`): открытые PR и issues за последние 60 дней, контрибьюторы.
-   - Запросы из `signals.yaml` через GitHub code search и issue search, с учётом времени последнего запуска.
+   - Стартовые репо (`litellm`, `ragflow`, `clickhouse`): открытые PR и issues за последние 60 дней (авторы PR и issues).
+   - Запросы из `signals.yaml` через GitHub code search, по ротации (в локальном цикле 40 запросов за прогон). Отдельного issue search нет.
    - Stargazers соседних репо (RouteLLM, semantic-router, browser-use, llama-parse, docling): последние 100 на каждое.
 2. **filter**
    - Убираем форки, архивные репо и репо без пушей больше 60 дней.
-   - Срабатывание отрицательных сигналов: `tutorial|course|homework|awesome-|example|demo`, репо Nace и конкурентов, сами пакеты-источники.
+   - Срабатывание отрицательных сигналов: `tutorial|course|homework|awesome-|example|demo`, репо Nace и конкурентов, сами пакеты-источники. Файлы из `reports/`, `benchmarks/`, `fixtures/`, `testdata/`, `vendor/`, `node_modules/` и тесты сигналов не дают.
+   - На трёх стартовых репо пропускаются мейнтейнеры и сотрудники вендора (`vendor_staff`).
    - Убираем ботов (`[bot]`, dependabot), всё из suppression и всех, с кем был контакт за последние 90 дней.
 3. **enrich**: профиль (`company`, `email`, `blog`, followers). Компанию восстанавливаем так: `company`, затем домен из корпоративного email, затем публичные организации. Email коммита достаём через `.patch` и только для лидов, прошедших скоринг. Адреса `@users.noreply.github.com` отбрасываем.
 4. **score**: `score = signal_sum × drex_fit × freshness × reach`
@@ -61,15 +66,15 @@ web/             Next.js
    - `freshness`: 1.0 при активности не старше 7 дней, затем линейно до 0.3 к 60 дням.
    - `reach`: log от звёзд и подписчиков. Репо организации даёт бонус. Канал зависит от охвата: популярным репо пишем в issue/discussion, у личных только письмо.
 5. **evidence** (Haiku): из diff или файла достаём 1–3 факта вида `{file, line, quote, why_relevant}`.
-6. **draft** (Sonnet): письмо и, если уместно, комментарий. Используем только evidence и `facts.yaml`. Каждое утверждение в тексте размечается ссылкой на evidence или факт.
+6. **draft** (Haiku): письмо и, если уместно, комментарий. Используем только evidence и `facts.yaml`. Каждое утверждение в тексте размечается ссылкой на evidence или факт.
 
 ### Инкрементальность, дедупликация, suppression
 
-- `runs(source, last_run_at)`. Запросы к GitHub идут с `updated:>=last_run_at`.
+- `cursors(source, last_run_at)`. Запросы к GitHub идут с `updated:>=last_run_at`.
 - Upsert сигналов по `(repo, kind, number_or_path)`. Если `updated_at` не изменился, LLM не вызываем.
 - Человек определяется по `github_login`, email приводим к нижнему регистру. Если у человека несколько сигналов, черновик пишем по лучшему.
 - Правило: одно касание на человека за 90 дней во всех каналах.
-- Suppression проверяем дважды: до вызова Sonnet и перед отправкой.
+- Suppression проверяем дважды: до генерации черновика и перед отправкой.
 
 ## Drex: выбор продукта
 
@@ -139,7 +144,8 @@ router:
 ## Правила для черновиков
 
 - Письмо до 120 слов, обычный текст.
-- Ровно одна ссылка на код (файл или строка), одна ссылка `/r/<id>`, один призыв к действию.
+- Ровно одна ссылка на код (файл или строка) и одна ссылка `/r/<token>`.
+- Без продажного призыва: вместо «Reply / try it» строка «By the way, they are giving $5 free credits, so you can try it yourself: <ссылка>».
 - Без слов «revolutionary» и «I love your work», без цифр не из `facts.yaml`.
 - Комментарий в GitHub без продажной ссылки: техническая суть и одно упоминание Drex. Пишем только там, где комментарий по делу.
 - В конце P.S.: «I'm working on a GTM project with Nace».
@@ -147,28 +153,16 @@ router:
 
 ## Схема БД (Turso)
 
-```sql
-runs(source TEXT PRIMARY KEY, last_run_at TEXT)
-repos(full_name TEXT PRIMARY KEY, stars INT, is_org INT, pushed_at TEXT, archived INT, fork INT)
-people(login TEXT PRIMARY KEY, name TEXT, email TEXT, company TEXT, blog TEXT, followers INT)
-signals(id INTEGER PRIMARY KEY, repo TEXT, login TEXT, product TEXT, strength TEXT,
-        kind TEXT, ref TEXT, url TEXT, updated_at TEXT, UNIQUE(repo, kind, ref))
-leads(id INTEGER PRIMARY KEY, login TEXT UNIQUE, repo TEXT, product TEXT, alt_products TEXT,
-      score REAL, drex_fit REAL, drex_raw TEXT, status TEXT,          -- new|skipped|drafted|approved|rejected|sent|replied
-      human_label INT, reject_reason TEXT, contacted_at TEXT)
-drafts(id INTEGER PRIMARY KEY, lead_id INT, channel TEXT, template_id INT, subject TEXT,
-       body TEXT, evidence TEXT, edited INT, cost_usd REAL, latency_ms INT)
-templates(id INTEGER PRIMARY KEY, product TEXT, channel TEXT, name TEXT, prompt TEXT, active INT)
-events(id INTEGER PRIMARY KEY, lead_id INT, type TEXT, at TEXT, meta TEXT)  -- click|sent|reply|signup|adopted
-suppression(value TEXT PRIMARY KEY, kind TEXT, reason TEXT)  -- email|login|domain
-```
+Источник правды — `db/schema.sql`: `cursors`, `pipeline_runs`, `repos`, `people`, `signals`, `leads`, `drafts`, `templates`, `events`, `suppression`, `repo_requests`, `settings`.
 
 ## Дашборд (4 экрана)
 
-- **Inbox** (главный экран): split view, слева контекст (фрагмент diff, сигналы, разбор score, ответ Drex), справа черновик. Утверждения подсвечены и ведут на evidence. Клавиши `j/k` для навигации, `a` одобрить, `e` редактировать, `r` отклонить (причина выбирается одним кликом), `1/0` ручная метка «подходит / не подходит». В live кнопки «Open in Gmail» или «Open issue», затем «Mark sent».
-- **Leads**: таблица с фильтрами по продукту, статусу, score и каналу. Outbox — это фильтр `status=approved|sent`.
-- **Insights**: воронка, precision, стоимость и время лида, разбивка по продуктам и сигналам, история запусков cron.
-- **Templates**: CRUD промптов для каждой пары продукт × канал, предпросмотр на реальном лиде.
+Тёмный минималистичный интерфейс; на экране только то, что нужно для действия, остальное раскрывается.
+
+- **Inbox:** слева очередь, справа одна карточка: «почему этот лид», черновик с подсветкой утверждений (источник по наведению), кнопки Approve / Edit / Reject и Fit / No fit; сигналы, score и ответ Drex — в «Details». Клавиши `j/k`, `a`, `e`, `r`, `1/0`. В live — «Open in Gmail» / «Open thread», затем «Mark sent».
+- **Leads:** пять колонок и причина пропуска, остальное по клику на строку. Фильтры по продукту, статусу, каналу.
+- **Insights:** черновики, стоимость черновика, precision, approval rate и воронка; остальное в «Details».
+- **Templates:** CRUD промптов, предпросмотр по кнопке.
 - Плашка **DRY-RUN / LIVE** видна всегда.
 
 ## Метрики для защиты
@@ -176,8 +170,8 @@ suppression(value TEXT PRIMARY KEY, kind TEXT, reason TEXT)  -- email|login|doma
 | Метрика | Как считаем |
 |---|---|
 | Воронка | репо → сигналы → лиды → черновики → одобренные (→ отправленные → клики → ответы) |
-| Precision скоринга | ~50 ручных меток в Inbox против решения Drex `worth_contacting` и выбора продукта |
-| Качество черновиков | Слепая оценка 3–5 разработчиками по шкале 1–5: наши черновики против обычного шаблона |
+| Precision скоринга | ручные метки в Inbox против решения «fit»: продукт не `none` и `drex_fit ≥ 0.35` |
+| Качество черновиков | Слепая оценка 3–5 разработчиками по шкале 1–5: черновики Sonnet и Haiku против обычного шаблона |
 | Стоимость и время лида | Сумма `cost_usd` и `latency_ms` по пайплайну против ~15 минут работы SDR вручную |
 | Доля одобренных / правок | approved / drafted, доля `edited` |
 | Live (если разрешат) | клики через `/r/<id>`, ответы, регистрации по реферальной ссылке (видит Nace) |
@@ -192,7 +186,7 @@ suppression(value TEXT PRIMARY KEY, kind TEXT, reason TEXT)  -- email|login|doma
 ## Как масштабировать (раздел README, не строим)
 
 - GH Archive / BigQuery вместо API: все публичные события PR раз в сутки.
-- Каскад «ключевые слова → Drex → Sonnet» уже заложен. На масштабе добавляем batch API.
+- Каскад «ключевые слова → Drex → Haiku» уже заложен. На масштабе добавляем batch API.
 - Автоматическое одобрение при высоком score, человек выборочно проверяет ~10%.
 - Отдельный домен для отправки, прогрев, лимиты в день.
 - Тот же пайплайн подходит для Reddit и Discord, меняется только адаптер discover (см. ниже).
@@ -202,20 +196,9 @@ suppression(value TEXT PRIMARY KEY, kind TEXT, reason TEXT)  -- email|login|doma
 - **Reddit:** поиск по r/LocalLLaMA, r/LangChain, r/MachineLearning, r/LLMDevs. Сигналы — те же фразы из колонки W. Черновик — полезный ответ в треде от своего имени с раскрытием связи.
 - **Discord:** каналы помощи в сообществах, где Nace уже присутствует, включая собственный Discord Nace. Только ручная отправка, селфботы запрещены ToS.
 
-## План по дням
+## Что отличается от первоначального плана
 
-| День | Что делаем |
-|---|---|
-| 1 | Turso, `signals.yaml`, `facts.yaml`. Пайплайн: discover, filter, enrich, score (Drex). Первый прогон на трёх репо |
-| 2 | evidence и draft. Next.js: Inbox и Leads, деплой на Vercel. **Включаем cron**, система начинает копить данные |
-| 3 | Templates, Insights, `/r/[id]`. Размечаем ~50 лидов. Пилот, если разрешили. Пишем Part 2 |
-| 4 | Система работает. Слепая оценка черновиков. Part 3, разделы README про Reddit, Discord и масштаб |
-| 5 | Финальный снимок метрик, демо-видео, README, сдача |
-
-## Что нужно от тебя
-
-- [ ] Сообщение рекрутеру в Telegram (разрешение на пилот)
-- [ ] Ключ Nace API (регистрация, $5 бесплатно) и реферальная ссылка
-- [ ] Ключ OpenRouter
-- [ ] Turso (через Vercel Marketplace или напрямую) и проект на Vercel
-- [ ] Токен GitHub для Actions (`GH_TOKEN` с правами только на чтение публичных данных)
+- Cron в GitHub Actions заменён локальным циклом (блокировка аккаунта).
+- Черновики пишет Haiku, а не Sonnet.
+- Источник «stargazers» настроен, но на 2026-12-08 не дал ни одного сигнала.
+- Дедлайн 3 дня вместо 5, без демо-видео: показ на защите вживую.

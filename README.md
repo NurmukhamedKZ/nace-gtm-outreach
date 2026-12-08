@@ -15,15 +15,17 @@
 ## Архитектура
 
 ```
-GitHub Actions (cron 0 */3 * * *)
+scripts/local-cron.sh (раз в 3 часа)
   └─ pipeline/run.py
-       discover → filter → enrich → score(Drex) → evidence(Haiku) → draft(Sonnet | Haiku, A/B)
+       discover → filter → enrich → score(Drex) → evidence(Haiku) → draft(Haiku)
                                    │
                                 Turso (libSQL)
                                    │
 Vercel: web/ (Next.js App Router)
   /  (Inbox)  /leads  /insights  /templates   /r/<token> (лог клика + редирект)
 ```
+
+Подробные схемы и список промптов — [`docs/architecture.md`](docs/architecture.md).
 
 | Путь | Что там |
 |---|---|
@@ -32,7 +34,8 @@ Vercel: web/ (Next.js App Router)
 | `pipeline/facts.yaml` | единственный источник цифр о Nace для черновиков |
 | `db/schema.sql` | схема, общая для пайплайна и дашборда |
 | `web/` | дашборд (см. [`web/README.md`](web/README.md)) |
-| `.github/workflows/pipeline.yml` | запуск каждые 3 часа и вручную |
+| `scripts/local-cron.sh` | запуск каждые 3 часа на локальной машине |
+| `.github/workflows/pipeline.yml` | то же в GitHub Actions (сейчас не запускается, см. «Прод») |
 
 ## Локальный запуск
 
@@ -71,7 +74,7 @@ npm --prefix web test
 ## Прод
 
 - **Сейчас:** GitHub Actions не запускает задания из-за блокировки аккаунта по биллингу, поэтому пайплайн раз в 3 часа гоняет локальный цикл `scripts/local-cron.sh` (компьютер не должен засыпать). Когда блокировку снимут, остановите цикл, иначе прогоны задвоятся.
-- **Пайплайн:** GitHub Actions. Secrets: `OPENROUTER_API_KEY`, `NACE_API_KEY`, `DATABASE_URL`, `DATABASE_AUTH_TOKEN`, `PUBLIC_BASE_URL`, `GH_SEARCH_TOKEN`. Запуск вручную: `gh workflow run pipeline`. Остановить cron: `gh workflow disable pipeline`.
+- **Workflow GitHub Actions** (после снятия блокировки). Secrets: `OPENROUTER_API_KEY`, `NACE_API_KEY`, `DATABASE_URL`, `DATABASE_AUTH_TOKEN`, `PUBLIC_BASE_URL`, `GH_SEARCH_TOKEN`. Запуск вручную: `gh workflow run pipeline`. Остановить cron: `gh workflow disable pipeline`.
 - **Дашборд:** `vercel deploy --prod` из корня репозитория (Root Directory проекта — `web/`, в деплой попадают только `web/` и `pipeline/facts.yaml`).
 
 ## Метрики
@@ -109,7 +112,7 @@ npm --prefix web test
 
 **GH Archive вместо API.** Сейчас поиск упирается в лимиты GitHub: 10 запросов code search в минуту и не больше 300 последних PR и issues на репозиторий за прогон. GH Archive (в том числе в BigQuery) содержит все публичные события, поэтому раз в сутки можно одним запросом выбрать все новые PR, issues и звёзды, а REST API оставить только для чтения файлов у отобранных кандидатов. Дальше пайплайн не меняется: те же сигналы, фильтры и score.
 
-**Каскад и batch API.** Каскад «ключевые слова → Drex → Haiku → Sonnet» уже работает: самая дорогая модель вызывается только для лидов, прошедших дешёвые ступени. На больших объёмах вызовы Haiku и Sonnet стоит перевести на batch API: черновикам не нужен ответ за секунды, а пакетная обработка дешевле.
+**Каскад и batch API.** Каскад «ключевые слова → Drex → Haiku» уже работает: генерация вызывается только для лидов, прошедших дешёвые ступени. На больших объёмах вызовы генеративной модели стоит перевести на batch API: черновикам не нужен ответ за секунды, а пакетная обработка дешевле.
 
 **Автоматическое одобрение.** Сейчас каждый черновик смотрит человек. Когда накопится статистика по precision, лиды с высоким score и черновиком без замечаний проверки (все утверждения привязаны к фактам, нет посторонних цифр) можно одобрять автоматически, а человеку оставить выборочную проверку ~10%. Причины отказов из Inbox показывают, какие продукты и шаблоны пока рано автоматизировать.
 

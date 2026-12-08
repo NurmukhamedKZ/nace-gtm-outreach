@@ -348,10 +348,13 @@ def judge(cfg, login, person, repo, signals, requested, now):
         if not github.is_gone(error):
             raise
         return {"skip_reason": "gone"}, None, False
-    result = drex.ask(drex_state(repo, signals, topics, readme))
+    state = drex_state(repo, signals, topics, readme)
+    result = drex.ask(state)
     drex_fit = drex.fit(result, gate=not requested)
     if requested:
         result["requested"] = True
+    if drex.candidate(result):
+        result["answers"]["accepts_engines"] = drex.ask_engines(state)
     passed = result["answers"]["product"]["choice"] != "none" and drex_fit >= rules.threshold(result)
     return result, drex_fit, passed
 

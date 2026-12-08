@@ -107,10 +107,9 @@ def test_alive_means_a_recent_commit_by_a_human():
     assert not rules.alive([], now)
 
 
-def answers(uses, worth=0.9, accepts=0.0):
+def answers(uses, worth=0.9):
     return drex.parse({"answers": {"product": {"choice": "router", "probabilities": {"router": 0.9}},
-                                   "worth_contacting": {"noul": worth}, "uses_not_provides": {"noul": uses},
-                                   "accepts_engines": {"noul": accepts}}}, "drex")
+                                   "worth_contacting": {"noul": worth}, "uses_not_provides": {"noul": uses}}}, "drex")
 
 
 def test_drex_asks_whether_the_repo_uses_or_provides():

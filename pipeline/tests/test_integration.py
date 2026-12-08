@@ -17,20 +17,66 @@ ISSUE = "app/llm.py picks the router. Would you accept a PR adding Drex Router a
 URL = "https://github.com/alice/gw/issues/new"
 
 
+def judged(uses, accepts, worth=0.9):
+    result = answers(uses, worth)
+    result["answers"]["accepts_engines"] = {"noul": accepts}
+    return result
+
+
+def test_the_main_drex_request_is_the_measured_one(monkeypatch):
+    """docs/eval.md describes this request: one more question in it shifts the other answers."""
+    bodies = []
+
+    def post(url, key, body):
+        bodies.append(body)
+        reply = answers(0.9)["answers"] | {"accepts_engines": {"noul": 0.7}}
+        return {"answers": reply, "usage": {"input_tokens": 1}}
+
+    monkeypatch.setattr(run.llm, "post", post)
+    monkeypatch.setenv("NACE_API_KEY", "test")
+    drex.ask("state")
+    assert drex.ask_engines("state") == {"noul": 0.7}
+    assert list(bodies[0]["questions"]) == ["product", "worth_contacting", "uses_not_provides"]
+    assert list(bodies[1]["questions"]) == ["accepts_engines"] and bodies[1]["state"] == "state"
+
+
+def test_the_haiku_fallback_answers_the_integration_question(monkeypatch):
+    monkeypatch.delenv("NACE_API_KEY", raising=False)
+    monkeypatch.setattr(run.llm, "chat", lambda model, prompt: '{"accepts_engines": {"noul": 0.6}}')
+    assert drex.ask_engines("state") == {"noul": 0.6}
+
+
+@pytest.mark.parametrize("uses,worth,requested,asked", [
+    (0.1, 0.9, False, 1), (0.5, 0.9, False, 0), (0.1, 0.3, False, 0), (0.1, 0.9, True, 0)])
+def test_only_a_candidate_is_asked_the_second_question(env, monkeypatch, uses, worth, requested, asked):
+    hub = Hub(monkeypatch)
+    hub.commits = [commit("ann", 1)]
+    calls = []
+    monkeypatch.setattr(drex, "ask", lambda state: answers(uses, worth))
+    monkeypatch.setattr(drex, "ask_engines", lambda state: calls.append(state) or {"noul": 0.9})
+    repo = {"full_name": "alice/gw", "description": "x", "stars": 1, "is_org": 0}
+    signals = [{"repo": "alice/gw", "login": "bob", "product": "router", "strength": "M", "kind": "code",
+                "ref": "app.py", "snippet": "r = Router(b)"}]
+    person = {"company": None, "email": None}
+    result, _, _ = run.judge(CFG, "bob", person, repo, signals, requested, datetime.now(timezone.utc))
+    assert len(calls) == asked and drex.integration(result) == bool(asked)
+
+
 @pytest.mark.parametrize("result,group", [
-    (answers(0.1, accepts=0.8), True),
-    (answers(0.4, accepts=0.5), True),  # passes the client bar too (0.32 >= 0.09): still an integration
-    (answers(0.1, accepts=0.4), False),
-    (answers(0.5, accepts=0.9), False),
-    (answers(0.1, worth=0.3, accepts=0.9), False),  # 0.27 < 0.35
-    (answers(0.1, accepts=0.9) | {"requested": True}, False),
+    (judged(0.1, 0.8), True),
+    (judged(0.4, 0.5), True),  # passes the client bar too (0.32 >= 0.09): still an integration
+    (judged(0.1, 0.4), False),
+    (judged(0.5, 0.9), False),
+    (judged(0.1, 0.9, worth=0.3), False),  # 0.27 < 0.35
+    (judged(0.1, 0.9) | {"requested": True}, False),
+    (answers(0.1), False),  # never asked
 ])
 def test_who_is_an_integrator(result, group):
     assert drex.integration(result) == group
 
 
 def test_nothing_to_integrate_without_a_product():
-    result = answers(0.1, accepts=0.9)
+    result = judged(0.1, 0.9)
     result["answers"]["product"] = {"choice": "none", "probabilities": {"none": 0.99}}
     assert not drex.integration(result)
 
@@ -55,7 +101,8 @@ def setup(env, hub, logins):
 def test_a_tool_gets_one_issue_and_needs_no_email(env, monkeypatch):
     hub = Hub(monkeypatch)
     conn, now = setup(env, hub, ["bob", "cat"])
-    monkeypatch.setattr(drex, "ask", lambda state: answers(0.1, accepts=0.9))
+    monkeypatch.setattr(drex, "ask", lambda state: answers(0.1))
+    hub.accepts = 0.9
     todo, _ = run.build_leads(conn, set(), set(), now)
     assert [run.process_lead(conn, CFG, *item, now) for item in todo] == ["drafted", "skipped"]
 
@@ -75,7 +122,8 @@ def test_a_link_in_the_issue_means_no_issue(env, monkeypatch):
     hub = Hub(monkeypatch)
     conn, now = setup(env, hub, ["bob"])
     hub.draft_body = ISSUE + " https://nace.ai"
-    monkeypatch.setattr(drex, "ask", lambda state: answers(0.1, accepts=0.9))
+    monkeypatch.setattr(drex, "ask", lambda state: answers(0.1))
+    hub.accepts = 0.9
     [item], _ = run.build_leads(conn, set(), set(), now)
     assert run.process_lead(conn, CFG, *item, now) == "skipped"
     assert rows(env, "SELECT * FROM drafts") == []
@@ -101,12 +149,8 @@ def test_the_backfill_moves_only_integrators_and_rescore_leaves_them_alone(env, 
     conn.commit()
     asked = []
 
-    def ask(state):
-        login = state.split()[1]
-        asked.append(login)
-        return answers(0.1, accepts=people[login][5])
-
-    monkeypatch.setattr(drex, "ask", ask)
+    monkeypatch.setattr(drex, "ask", lambda state: asked.append(state.split()[1]) or answers(0.1))
+    monkeypatch.setattr(drex, "ask_engines", lambda state: {"noul": people[state.split()[1]][5]})
     monkeypatch.setattr(run, "drex_state", lambda repo, signals, topics, readme: f"RECIPIENT {signals[0]['login']}\n")
     monkeypatch.setenv("NACE_API_KEY", "test")
     run.main(["--integrations"])

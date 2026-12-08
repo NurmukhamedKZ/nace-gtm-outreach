@@ -203,7 +203,7 @@ def test_haiku_fallback_has_the_same_shape(monkeypatch):
     monkeypatch.delenv("NACE_API_KEY", raising=False)
     monkeypatch.setattr(llm, "chat", lambda model, prompt: json.dumps({
         "product": {"choice": "docs", "probabilities": {"docs": 0.8}}, "worth_contacting": {"noul": 0.5},
-        "uses_not_provides": {"noul": 1}, "accepts_engines": {"noul": 0}}))
+        "uses_not_provides": {"noul": 1}}))
     result = drex.ask("state")
     assert result["source"] == "haiku-fallback"
     assert result["answers"]["product"]["confidence"] == 0.8
@@ -283,6 +283,8 @@ class Fakes:
         self.updated = rules.iso(datetime.now(timezone.utc) - timedelta(days=1))
         self.profile_email = profile_email
         self.association = "CONTRIBUTOR"
+        self.accepts = 0.0  # P(the repository takes plug-in engines), asked only about tools
+        monkeypatch.setattr(drex, "ask_engines", lambda state: {"noul": self.accepts})
         self.draft_body = "Hi Alice, saw r = Router(model_list=m): {code} {link}\nP.S. I'm working on a GTM project with Nace."
         monkeypatch.setattr(github, "get", self.get)
         monkeypatch.setattr(drex, "ask", self.drex)
@@ -476,8 +478,7 @@ def test_skipped_lead_is_looked_at_again_only_when_its_signal_changes(env, monke
     fakes = Fakes(monkeypatch)
     monkeypatch.setattr(drex, "ask", lambda state: fakes.calls.append("drex") or drex.parse(
         {"answers": {"product": {"choice": "none", "probabilities": {"none": 1}},
-                     "worth_contacting": {"noul": 0.9}, "uses_not_provides": {"noul": 0.9},
-                     "accepts_engines": {"noul": 0}}}, "drex"))
+                     "worth_contacting": {"noul": 0.9}, "uses_not_provides": {"noul": 0.9}}}, "drex"))
     run.main(["--only", "seed"])
     run.main(["--only", "seed"])
     assert fakes.calls == ["drex"]

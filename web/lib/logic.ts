@@ -1,5 +1,17 @@
 // Pure helpers, safe to import from both server and client.
 import ab from '../ab.json' with { type: 'json' }
+import fitRule from '../fit.json' with { type: 'json' }
+
+/** The same numbers pipeline/rules.py reads. */
+export const FIT_THRESHOLD: number = fitRule.threshold
+export const UNGATED_THRESHOLD: number = fitRule.ungated_threshold
+
+/** The bar for drex_fit: lower for the three-factor gated score. Same rule as rules.threshold() in the pipeline. */
+export function threshold(drexRaw: unknown) {
+  const raw = parseJson<Drex>(drexRaw, {})
+  const gated = raw.answers?.uses_not_provides !== undefined && !raw.requested
+  return gated ? FIT_THRESHOLD : UNGATED_THRESHOLD
+}
 
 /** The draft model A/B starts here; the reason is in ab.json. */
 export const AB_SINCE: string = ab.since
@@ -33,17 +45,17 @@ export function segments(body: string, claims: Claim[]) {
   return { segs, missing: ranges.flatMap((r, n) => (r ? [] : [n])) }
 }
 
-type Labeled = { status: string; human_label: number | null; product: string | null; drex_fit: number | null }
+type Labeled = { status: string; human_label: number | null; product: string | null; drex_fit: number | null; drex_raw?: string | null }
 
 /**
- * Drex decision against the human label. Fit is the pipeline's own rule (product not 'none', drex_fit >= 0.35),
+ * Drex decision against the human label. Fit is the pipeline's own rule (product not 'none', drex_fit >= threshold()),
  * not the status: a fit lead can be skipped just because there is no way to reach it (`unreachable`).
  */
 export function confusion(rows: Labeled[]) {
   const c = { tp: 0, fp: 0, fn: 0, tn: 0, n: 0, unreachable: 0 }
   for (const r of rows) {
     if (r.human_label === null || r.product === null || r.drex_fit === null) continue // not labeled or not scored
-    const fit = r.product !== 'none' && r.drex_fit >= 0.35
+    const fit = r.product !== 'none' && r.drex_fit >= threshold(r.drex_raw)
     c[fit ? (r.human_label ? 'tp' : 'fp') : r.human_label ? 'fn' : 'tn']++
     c.n++
     if (fit && r.status === 'skipped') c.unreachable++
@@ -83,14 +95,23 @@ export function parseList<T>(s: unknown): T[] {
 type Drex = {
   source?: string
   skip_reason?: string
-  answers?: { product?: { probabilities?: Record<string, unknown> }; worth_contacting?: { noul?: unknown } }
+  requested?: boolean
+  answers?: {
+    product?: { probabilities?: Record<string, unknown> }
+    worth_contacting?: { noul?: unknown }
+    uses_not_provides?: { noul?: unknown }
+  }
 }
 
 /** drex_raw is the API response as is, plus source/skip_reason. `noul` is P(true). */
 export function parseDrex(s: unknown) {
   const raw = parseJson<Drex>(s, {})
   const worth = raw.answers?.worth_contacting?.noul
+  const uses = raw.answers?.uses_not_provides?.noul
   return {
+    // a lead from a repository the team picked is kept even when that repository is itself a tool
+    contributesToTool: raw.requested === true && typeof uses === 'number' && uses < 0.5,
+    usesNotProvides: typeof uses === 'number' ? uses : undefined,
     source: raw.source,
     skipReason: raw.skip_reason,
     worth: typeof worth === 'number' ? worth : undefined,
@@ -105,7 +126,7 @@ export function whySkipped(drexRaw: unknown, product: string | null, fit: number
   const reason = parseDrex(drexRaw).skipReason
   if (reason) return reason
   if (product === 'none') return 'product: none'
-  if (fit !== null && fit < 0.35) return `low fit (drex_fit ${fit.toFixed(2)} < 0.35)`
+  if (fit !== null && fit < threshold(drexRaw)) return `low fit (drex_fit ${fit.toFixed(2)} < ${threshold(drexRaw)})`
 }
 
 /** "owner/name" or a github.com URL. It ends up in API paths, so the check is strict (same as pipeline/rules.py). */

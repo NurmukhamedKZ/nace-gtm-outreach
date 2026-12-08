@@ -28,6 +28,7 @@ class Hub(Fakes):
         self.emails = {"alice": "alice@alice.dev", "bob": "bob@bob.dev"}
         self.own = {}  # login -> own repos
         self.paths = []
+        self.commits = []  # default branch, newest first
         self.items, self.members = [], []  # open PRs and issues, public org members
         self.owner_type = "User"
         # the code search quota belongs to the scheduled run, which may be going on right now
@@ -43,8 +44,10 @@ class Hub(Fakes):
             return self.items
         if path.endswith("/public_members"):
             return [{"login": m} for m in self.members]
-        if path.endswith(("/orgs", "/commits")):
+        if path.endswith("/orgs"):
             return []
+        if path.endswith("/commits"):
+            return self.commits
         if "/pulls/" in path:
             return [{"filename": "new.py", "blob_url": "https://github.com/alice/gw/blob/s/new.py",
                      "patch": "@@ -0,0 +1 @@\n+r = Router(model_list=m)"}]
@@ -59,6 +62,8 @@ class Hub(Fakes):
             return {"full_name": full, "private": self.private, "description": "gateway", "default_branch": "main",
                     "stargazers_count": self.stars, "fork": True, "archived": True, "pushed_at": self.updated,
                     "owner": {"login": parts[1], "type": self.owner_type}}
+        if parts[3] == "readme":
+            raise http_error(404)
         if parts[3] == "git":
             return {"tree": [{"path": p, "type": "blob", "size": len(t)} for p, t in self.files[full].items()]}
         name = "/".join(parts[4:])
@@ -221,7 +226,7 @@ def test_a_stale_snapshot_does_not_reopen_a_drafted_lead(env):
     db.save_repo(conn, {"full_name": "a/b", "description": None, "stars": 0, "is_org": 0, "fork": 0,
                         "archived": 0, "pushed_at": rules.iso(now)})
     db.upsert_signal(conn, {"repo": "a/b", "login": "u", "product": "router", "strength": "M", "kind": "code",
-                            "ref": "f", "url": "u", "snippet": "s", "updated_at": rules.iso(now)})
+                            "ref": "f", "url": "u", "snippet": "r = Router(b)", "updated_at": rules.iso(now)})
     conn.execute("INSERT INTO leads (token,login,repo,status) VALUES ('t','u','a/b','skipped')")
     conn.commit()
 

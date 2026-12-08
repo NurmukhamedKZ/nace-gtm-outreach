@@ -130,7 +130,7 @@ def test_scan_ignores_tests_and_ranks_code_above_config_files():
     patch = "@@ -0,0 +1 @@\n+r = Router(b)"
     for path in ("tests/unit/x.py", "pkg/test_x.py", "pkg/x_test.go", "web/x.spec.ts"):
         assert rules.scan_files(CFG, [{"filename": path, "patch": patch}], "x") is None
-    agents = {"filename": "AGENTS.md", "status": "added"}
+    agents = {"filename": ".mcp.json", "status": "added"}
     assert rules.scan_files(CFG, [agents], "x")["product"] == "mcp"
     assert rules.scan_files(CFG, [agents | {"status": "modified"}], "x") is None
     assert rules.scan_files(CFG, [agents, {"filename": "z.py", "patch": patch}], "x")["product"] == "router"
@@ -202,7 +202,8 @@ def test_unknown_choice_is_rejected():
 def test_haiku_fallback_has_the_same_shape(monkeypatch):
     monkeypatch.delenv("NACE_API_KEY", raising=False)
     monkeypatch.setattr(llm, "chat", lambda model, prompt: json.dumps({
-        "product": {"choice": "docs", "probabilities": {"docs": 0.8}}, "worth_contacting": {"noul": 0.5}}))
+        "product": {"choice": "docs", "probabilities": {"docs": 0.8}}, "worth_contacting": {"noul": 0.5},
+        "uses_not_provides": {"noul": 1}}))
     result = drex.ask("state")
     assert result["source"] == "haiku-fallback"
     assert result["answers"]["product"]["confidence"] == 0.8
@@ -290,6 +291,8 @@ class Fakes:
         monkeypatch.setenv("DRAFT_MODELS", llm.SONNET)
 
     def get(self, path, params=None, accept=None):
+        if path.endswith("/readme"):
+            raise http_error(404)
         if path == "/repos/BerriAI/litellm/issues":
             return [{"number": 5, "title": "Add router", "body": "", "updated_at": self.updated,
                      "html_url": "https://github.com/BerriAI/litellm/pull/5", "pull_request": {},
@@ -473,7 +476,7 @@ def test_skipped_lead_is_looked_at_again_only_when_its_signal_changes(env, monke
     fakes = Fakes(monkeypatch)
     monkeypatch.setattr(drex, "ask", lambda state: fakes.calls.append("drex") or drex.parse(
         {"answers": {"product": {"choice": "none", "probabilities": {"none": 1}},
-                     "worth_contacting": {"noul": 0.9}}}, "drex"))
+                     "worth_contacting": {"noul": 0.9}, "uses_not_provides": {"noul": 0.9}}}, "drex"))
     run.main(["--only", "seed"])
     run.main(["--only", "seed"])
     assert fakes.calls == ["drex"]
@@ -500,6 +503,8 @@ def test_code_search_stars_and_github_channel(env, monkeypatch):
         if path == "/repos/carol/tool/readme":
             return {"path": "README.md", "content": base64.b64encode(b"r = Router(model_list=m)").decode(),
                     "html_url": "https://github.com/carol/tool/blob/s/README.md"}
+        if path == "/repos/carol/tool/commits":
+            return [{"author": {"login": "carol"}, "commit": {"committer": {"date": now}}}]
         if path == "/users/carol":
             return {"email": "carol@carol.dev", "followers": 0}
         if path == "/users/carol/orgs":
@@ -585,7 +590,7 @@ def test_run_stops_after_five_failed_leads_in_a_row(env, monkeypatch):
     conn = db.connect(f"file:{env}/t.db")
     db.save_repo(conn, repo(pushed_at=rules.iso(datetime.now(timezone.utc))))
     for n in range(8):
-        db.upsert_signal(conn, sig(repo="acme/app", ref=f"f{n}", login=f"u{n}", url="u", snippet="s",
+        db.upsert_signal(conn, sig(repo="acme/app", ref=f"f{n}", login=f"u{n}", url="u", snippet="r = Router(b)",
                                    updated_at=rules.iso(datetime.now(timezone.utc))))
     tried = []
     monkeypatch.setattr(run, "process_lead", lambda *a: tried.append(1) or 1 / 0)
@@ -622,7 +627,7 @@ def test_build_leads_never_holds_a_transaction_over_two_people(env):
     now = datetime.now(timezone.utc)
     db.save_repo(conn, repo(pushed_at=rules.iso(now)))
     for n in range(3):
-        db.upsert_signal(conn, sig(repo="acme/app", ref=f"f{n}", login=f"u{n}", url="u", snippet="s",
+        db.upsert_signal(conn, sig(repo="acme/app", ref=f"f{n}", login=f"u{n}", url="u", snippet="r = Router(b)",
                                    updated_at=rules.iso(now)))
 
     class Spy:

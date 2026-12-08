@@ -11,6 +11,8 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
+_FIT = json.loads((ROOT / "web/fit.json").read_text())  # the dashboard reads the same file
+FIT_THRESHOLD, UNGATED_THRESHOLD = _FIT["threshold"], _FIT["ungated_threshold"]
 WEIGHT = {"S": 1.0, "M": 0.6, "W": 0.3}
 FREE_MAIL = {"gmail", "googlemail", "outlook", "yahoo", "hotmail", "live", "icloud", "me", "proton",
              "protonmail", "qq", "163", "126", "foxmail"}
@@ -18,10 +20,18 @@ MANIFEST = re.compile(r"(requirements[^/]*\.txt|[^/]*\.toml|package\.json|setup\
 NOT_CODE = re.compile(r"(\.(md|mdx|rst|txt|lock|svg|snap|sql|reference|csv|tsv)|-lock\.(json|yaml)|\.min\.js)$")
 
 
-# generated, copied or sample files: a dependency listed there is not the project's own
-ARTIFACT = re.compile(r"(^|/)(reports|benchmarks|fixtures|testdata|vendor|node_modules)/", re.I)
+# generated, copied, sample or experimental files: a dependency listed there is not what the project runs
+ARTIFACT = re.compile(r"(^|/)(reports|benchmarks|fixtures|testdata|vendor|node_modules|(?<!com/)examples?|samples?"
+                      r"|cookbooks?|experiments?|demos?)/|^docs?/", re.I)  # deeper "docs/" is often document code
+# "name: Type" with an optional default, or the head of a class or interface
+_TYPE = r"""(?:"[A-Z]\w*"|[A-Za-z_][\w.]*)(?:\[[^=]*\])?"""
+DECLARATION = re.compile(
+    r"""^\s*(?:(?:(?:self\.|public |private |readonly )*\w+\??\s*:\s*"""
+    r"""(?="?[A-Z]|(?:str|int|float|bool|bytes|dict|list|set|tuple|object)\b|[a-z_]\w*\.[A-Z])"""
+    + _TYPE + r"(?:\s*\|\s*" + _TYPE + r")*(?:\s*=(?P<default>.*?))?[,;{]?\s*$)"
+    r"|class\s+\w+|(?:export\s+)?(?:interface|type)\s+\w+)")
+EMPTY_DEFAULT = re.compile(r"""\s*(?:None|null|True|False|\d+|\[\]|\{\}|""|''|(?:\w+\.)?[Ff]ield\([^"']*\))?\s*""")
 TEST_FILE = re.compile(r"(^|/)(tests?|__tests__|spec)/|(^|/)test_|_test\.\w+$|\.(test|spec)\.\w+$")
-SAMPLE = re.compile(r"(^|/)(examples?|demos?|docs?|cookbook)/", re.I)
 CODE = re.compile(r"\.(py|ts|tsx|js|jsx|mjs|go|rs|java|kt|rb|php|cs)$")
 AI_PATH = re.compile(r"llm|agent|model|rout|rag|retriev|classif|prompt|chat|extract|ocr|browser|judge|eval|openai|anthropic", re.I)
 
@@ -65,13 +75,24 @@ def is_comment(line):
     return line.lstrip().startswith(("#", "//", "/*", "* ", "<!--"))
 
 
+def is_declaration(line):
+    """Declaring a field or type tells what may be stored, not what the code does. A call or a named value as the
+    default (model: str = "gpt-4o", router: Router = Router(...)) does count."""
+    match = DECLARATION.match(re.split(r"\s+(?:#|//)", line)[0])
+    return bool(match) and bool(EMPTY_DEFAULT.fullmatch(match["default"] or ""))
+
+
 def dep_match(package, line):
-    """A manifest line naming the package, or a Python import of it. Comments do not count."""
+    """A manifest line declaring the package, or a Python import of it.
+    Comments, prose, author names and look-alikes ("NextPlaid") do not count."""
     line = re.split(r"(?:^|\s)(?:#|//)", line)[0]  # "# via litellm" is not a dependency
-    name = package.lower().replace("_", "-")
-    if re.search(rf"(?<![\w@/.-]){re.escape(name)}(?![\w.-])", line.lower().replace("_", "-")):
+    name = re.escape(package.lower().replace("_", "-"))
+    declared = (rf"^\s*(?:-\s+)?{name}(?=\[|\s*(?:[<>!~;@,]|==|=(?!\s*\[)|$))"  # requirements, conda, poetry
+                rf"|[\"']{name}(?=\[|[\"']|\s*[<>=!~;@])")                      # lists, package.json, setup.py
+    if re.search(declared, line.lower().replace("_", "-")):
         return True
-    return bool(re.match(rf"\s*(from|import)\s+{re.escape(name.replace('-', '_'))}\b", line, re.I))
+    module = re.escape(package.lower().replace("-", "_"))
+    return bool(re.match(rf"\s*(from|import)\s+{module}\b", line, re.I))
 
 
 def path_match(pattern, path):
@@ -96,15 +117,16 @@ def match_line(cfg, path, line, own=None):
     if is_comment(line):
         return None
     is_manifest = bool(MANIFEST.search(path))
-    if is_manifest and re.match(r'\s*"?(name|description|keywords|summary)"?\s*[=:]', line):
-        return None  # "style guidance for notes" is prose, not a dependency
+    if is_manifest and re.match(r'\s*\{?\s*"?(name|description|keywords|summary|authors|maintainers|test-sources'
+                                r'|testpaths|packages|include|exclude)"?\s*[=:]', line):
+        return None  # these keys list words, not dependencies
     is_import = line.lstrip().startswith(("import ", "from "))
     if is_manifest or is_import:
         for product, spec in cfg["products"].items():
             for package in spec.get("strong", []):
                 if package.lower() != (own or "").lower() and dep_match(package, line):
                     return "S", product, package
-    if is_manifest or NOT_CODE.search(path):
+    if is_manifest or NOT_CODE.search(path) or is_declaration(line):
         return None
     for product, spec in cfg["products"].items():
         for pattern in spec.get("medium", []):
@@ -144,6 +166,23 @@ def scan_weak(cfg, text):
     return None
 
 
+def still_a_signal(cfg, signal):
+    """Would today's rules still record this stored signal? Issues and stars do not rest on a line of code."""
+    kind, snippet = signal["kind"], signal["snippet"] or ""
+    if kind in ("code", "dependency"):
+        path, line = signal["ref"], snippet
+    elif kind in ("pr", "contributor"):  # "path:line", then the text
+        head, _, rest = snippet.partition("\n")
+        path, line = head.rpartition(":")[0], rest.split("\n")[0]
+    else:
+        return True
+    if ARTIFACT.search(path):
+        return False
+    if any(path_match(p, path) for spec in cfg["products"].values() for p in spec.get("files", [])):
+        return True
+    return bool(match_line(cfg, path, line))
+
+
 def code_queries(cfg):
     """Code search queries, interleaved so that a short run still covers every product."""
     per_product = []
@@ -171,7 +210,7 @@ def repo_name(text):
 def pick_files(tree, manifests, code):
     """Which files of a repository tree to read: dependency lists, then the code most likely to call a model."""
     paths = [f["path"] for f in tree if f["type"] == "blob" and f.get("size", 0) < 200_000
-             and not (ARTIFACT.search(f["path"]) or TEST_FILE.search(f["path"]) or SAMPLE.search(f["path"]))]
+             and not (ARTIFACT.search(f["path"]) or TEST_FILE.search(f["path"]))]
 
     def depth(path):
         return path.count("/"), path
@@ -192,9 +231,24 @@ def rank_hits(hits):
 # --- filter ---
 
 def is_bot(login, kind=None):
+    """Bots and service accounts."""
     login = login.lower()
-    return kind == "Bot" or login.endswith(("[bot]", "-bot", "-robot")) or \
-        login in ("dependabot", "renovate", "web-flow", "claude", "copilot")
+    return kind == "Bot" or login.startswith("svc-") or login.endswith(("[bot]", "-bot", "-robot", "-ci")) or \
+        login in ("dependabot", "renovate", "web-flow", "claude", "copilot", "actions-user")
+
+
+def excluded_owner(cfg, full_name):
+    return full_name.split("/")[0].lower() in {o.lower() for o in cfg["exclude_owners"]}
+
+
+def alive(commits, now):
+    """A human committed to the default branch in the last 60 days (newest first, as GitHub lists them).
+    pushed_at is no proof: dependabot branches move it too."""
+    for commit in commits:
+        author = commit.get("author") or {}
+        if not is_bot(author.get("login") or commit["commit"]["author"]["name"] or "", author.get("type")):
+            return age_days(commit["commit"]["committer"]["date"], now) <= 60
+    return False  # ponytail: a repo whose last 50 commits are all bots counts as dead
 
 
 def repo_blocked(repo, cfg, now, seed=False):
@@ -207,7 +261,7 @@ def repo_blocked(repo, cfg, now, seed=False):
         return "stale"
     if seed:
         return None
-    if repo["full_name"].split("/")[0].lower() in {o.lower() for o in cfg["exclude_owners"]}:
+    if excluded_owner(cfg, repo["full_name"]):
         return "excluded_owner"
     text = f"{repo['full_name']} {repo['description'] or ''}".lower()
     if any(find(term, text) for term in cfg["negative"]):
@@ -233,6 +287,19 @@ def works_for(company_, email, owner):
     return any(plain(value).startswith(plain(owner)) for value in (company_, (email or "").partition("@")[2]) if value)
 
 
+def tool_vendor(cfg, login, company_, email):
+    """Works for a vendor of competing tools: by company, email domain or a login tag such as "-berri"."""
+    login = login.lower()
+    if any(login.startswith(t) if t.endswith("-") else login.endswith(t) for t in cfg["vendor_login_tags"]):
+        return True
+    name = (company_ or "").lower().lstrip("@ ")
+    domain = (email or "").partition("@")[2].lower().split(".")[:-1]  # "googlemail" is not "google"
+    badge = r"\b(mvp|expert|student|ambassador|alumni|alumnus|ex)\b"  # "Google Developer Expert" works elsewhere
+    if re.search(badge, name) or "alumni" in domain:
+        return False
+    return any(re.match(rf"{re.escape(vendor)}(?![a-z])", name) or vendor in domain for vendor in cfg["vendors"])
+
+
 def company(profile_company, email, org):
     domain = email.split("@")[-1] if email else None
     if domain and domain.split(".")[0] in FREE_MAIL:
@@ -245,6 +312,13 @@ def company(profile_company, email, org):
 def freshness(stamp, now):
     age = age_days(stamp, now)
     return 1.0 if age <= 7 else max(0.3, 1.0 - 0.7 * (age - 7) / 53)
+
+
+def threshold(drex_raw):
+    """The bar for drex_fit. Three factors multiplied give much smaller numbers than the two used for a requested
+    repository or by scores stored before the gate existed. Same rule as web/lib/logic.ts."""
+    gated = "uses_not_provides" in (drex_raw.get("answers") or {}) and not drex_raw.get("requested")
+    return FIT_THRESHOLD if gated else UNGATED_THRESHOLD
 
 
 def reach(stars, followers, is_org):

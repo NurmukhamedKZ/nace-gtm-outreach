@@ -35,11 +35,11 @@ def collect(conn):
               ("drafted", one("SELECT count(DISTINCT lead_id) FROM drafts")),
               *((kind, events(kind)) for kind in ("approved", "sent", "click", "reply"))]
 
-    # same rule as web/lib/logic.ts confusion(): fit = product is not 'none' and drex_fit >= 0.35
+    # same rule as web/lib/logic.ts confusion(): fit = product is not 'none' and drex_fit >= the threshold
     confusion = dict.fromkeys(("tp", "fp", "fn", "tn", "n", "unreachable"), 0)
-    for r in rows("SELECT status, human_label, product, drex_fit FROM leads WHERE human_label IS NOT NULL"
+    for r in rows("SELECT status, human_label, product, drex_fit, drex_raw FROM leads WHERE human_label IS NOT NULL"
                   " AND product IS NOT NULL AND drex_fit IS NOT NULL"):
-        fit = r["product"] != "none" and r["drex_fit"] >= 0.35
+        fit = r["product"] != "none" and r["drex_fit"] >= rules.threshold(json.loads(r["drex_raw"] or "{}"))
         confusion[("tp" if r["human_label"] else "fp") if fit else ("fn" if r["human_label"] else "tn")] += 1
         confusion["n"] += 1
         confusion["unreachable"] += fit and r["status"] == "skipped"
@@ -112,7 +112,7 @@ def markdown(m):
             ("Precision", f"{pct(c['tp'], c['tp'] + c['fp'])} ({c['tp']} / {c['tp'] + c['fp']})"),
             ("Agreement", f"{pct(c['tp'] + c['tn'], c['n'])} ({c['tp'] + c['tn']} / {c['n']})"),
             ("TP / FP / FN / TN", f"{c['tp']} / {c['fp']} / {c['fn']} / {c['tn']}"),
-        ]) + f"\n\nFit = product is not \"none\" and drex_fit >= 0.35, including {c['unreachable']} skipped for"
+        ]) + f"\n\nFit = product is not \"none\" and drex_fit >= {rules.FIT_THRESHOLD} ({rules.UNGATED_THRESHOLD} for scores without the gate), including {c['unreachable']} skipped for"
              f" reachability. Scored by: {', '.join(f'{s} {n}' for s, n in m['scorers']) or '—'}."),
         ("Drafts", table(["metric", "value"], [
             ("Approval rate", f"{pct(funnel['approved'], drafted)} ({funnel['approved']} / {drafted})"),

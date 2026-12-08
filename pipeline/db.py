@@ -149,6 +149,12 @@ def blocked(conn, login, email, now):
         (rules.iso(now - timedelta(days=90)), login, email, email)).fetchone())
 
 
+def requested(conn, login):
+    """Is this person among those collected for a repository the team asked to analyze?"""
+    return bool(conn.execute("SELECT 1 FROM repo_requests q, json_each(q.stats,'$.logins') j WHERE j.value=? LIMIT 1",
+                             (login,)).fetchone())
+
+
 def template(conn, product, channel):
     return conn.execute("SELECT * FROM templates WHERE active=1 AND channel=? AND product IN (?, '*')"
                         " ORDER BY product='*', updated_at DESC, id DESC LIMIT 1", (channel, product)).fetchone()

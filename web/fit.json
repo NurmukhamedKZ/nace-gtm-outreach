@@ -1,0 +1,5 @@
+{
+  "threshold": 0.09,
+  "ungated_threshold": 0.35,
+  "note": "A lead fits when Drex's product is not 'none' and drex_fit reaches the bar: threshold for a gated score (three factors), ungated_threshold for two (requested repository, or scored before the gate). Read by pipeline/rules.py and web/lib/logic.ts."
+}

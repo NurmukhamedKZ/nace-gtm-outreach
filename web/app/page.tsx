@@ -131,6 +131,7 @@ async function Detail({ lead, tab, mode, prev, next }: { lead: Lead; tab: string
           <p className="flex items-center gap-2 text-xs whitespace-nowrap text-ink-subtle">
             <span className="pill">{lead.product ?? 'not scored'}</span>
             {lead.drex_fit !== null && <span className="tabular-nums">fit {lead.drex_fit.toFixed(2)}</span>}
+            {drex.contributesToTool && <span className="pill">contributes to a tool</span>}
             {drex.source === 'haiku-fallback' && <span className="pill bg-evidence text-evidence-ink">haiku-fallback</span>}
             {lead.status === 'skipped' && <span>skipped: {whySkipped(lead.drex_raw, lead.product, lead.drex_fit) ?? 'no reason'}</span>}
             {main && (
@@ -197,6 +198,7 @@ async function Detail({ lead, tab, mode, prev, next }: { lead: Lead; tab: string
                 </div>
               ))}
               <p className="mt-1">worth_contacting: <span className="font-mono">{drex.worth?.toFixed(2) ?? '—'}</span></p>
+              <p>uses_not_provides: <span className="font-mono">{drex.usesNotProvides?.toFixed(2) ?? '—'}</span></p>
               {alt.length > 0 && <p>also fits: {alt.join(', ')}</p>}
               {lead.drex_raw && (
                 <details className="text-xs text-ink-subtle">

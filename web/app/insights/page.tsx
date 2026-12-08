@@ -1,6 +1,6 @@
 import Link from 'next/link'
 import { all, lastRun } from '@/lib/db'
-import { AB_SINCE, ago, confusion, parseJson, pct } from '@/lib/logic'
+import { AB_SINCE, ago, confusion, FIT_THRESHOLD, parseJson, pct, UNGATED_THRESHOLD } from '@/lib/logic'
 import { Header } from '../header'
 
 const MANUAL_MIN = 15 // minutes an SDR spends researching and writing to one lead
@@ -38,7 +38,7 @@ export default async function Insights() {
       ${distinct('click')} click,
       ${distinct('reply')} reply,
       (SELECT count(DISTINCT lead_id) FROM drafts WHERE edited=1) edited`),
-    all<Parameters<typeof confusion>[0][number]>('SELECT status, human_label, product, drex_fit FROM leads WHERE human_label IS NOT NULL'),
+    all<Parameters<typeof confusion>[0][number]>('SELECT status, human_label, product, drex_fit, drex_raw FROM leads WHERE human_label IS NOT NULL'),
     all<{ reject_reason: string; n: number }>("SELECT coalesce(reject_reason,'other') reject_reason, count(*) n FROM leads WHERE status='rejected' GROUP BY 1 ORDER BY n DESC"),
     all<{ cost: number | null; latency: number | null; n: number }>(
       "SELECT sum(cost_usd) cost, sum(latency_ms) latency, count(*) FILTER (WHERE status<>'new') n FROM leads"),
@@ -124,7 +124,7 @@ export default async function Insights() {
             </tbody>
           </table>
           <p className="mt-1 text-xs text-ink-subtle">
-            Fit = product is not “none” and drex_fit ≥ 0.35, including {c.unreachable} skipped for reachability.
+            Fit = product is not “none” and drex_fit ≥ {FIT_THRESHOLD} ({UNGATED_THRESHOLD} for scores without the gate), including {c.unreachable} skipped for reachability.
           </p>
         </div>
         <div>

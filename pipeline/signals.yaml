@@ -13,14 +13,22 @@ exclude_owners: [nace-ai, naceai, typesafe-ai, Not-Diamond, withmartian, OpenRou
                  langchain-ai, instructor-ai, dottxt-ai, guidance-ai, browserbase, Skyvern-AI, tinyfish-io,
                  confident-ai, explodinggradients, promptfoo, truera, guardrails-ai, protectai, stanfordnlp,
                  PrefectHQ, crewAIInc, huggingface, Unstructured-IO, ollama, vllm-project, chroma-core,
-                 cohere-ai, AnswerDotAI]
+                 cohere-ai, AnswerDotAI,
+                 # platforms that are such tools themselves, and vendor showcases (seen while labeling leads)
+                 langflow-ai, langgenius, mlflow, Azure, Azure-Samples, google, sambanova, scaleapi, aws-neuron,
+                 DataScienceUIBK, traceloop, pipeshub-ai, rungalileo, ucbepic, hud-evals, mozilla-ai, afterfault,
+                 LintenAI]
+
+# People who work for a tool vendor are not buyers: matched on the GitHub company, email domain and login tag.
+vendors: [berriai, berri ai, microsoft, google, amazon, ibm, databricks, sambanova, nearai, near ai]
+vendor_login_tags: [snova-, -berri]
 
 products:
   drex:
     strong: [instructor, outlines, guidance, marvin, dspy, setfit, transformers,
              '@typesafe-ai/sdk', deepeval, ragas, promptfoo, trulens,
              guardrails-ai, nemoguardrails, llm-guard, langgraph, crewai, autogen, smolagents]
-    medium: ['Literal[', generate.choice, 'select(', logprobs=True, logit_bias, respond with only,
+    medium: [generate.choice, 'select(', logprobs=True, logit_bias, respond with only,
              classify the following, answer yes or no, zero-shot-classification,
              TYPESAFE_BASE_URL, TYPESAFE_API_KEY, rate on a scale of, llm-rubric,
              which response is better, llama-guard, moderations.create,
@@ -57,4 +65,4 @@ products:
     files: [Modelfile]
     weak: [on-prem, air-gapped]
   mcp:
-    files: [.mcp.json, AGENTS.md, CLAUDE.md, .cursor/rules]
+    files: [.mcp.json, .cursor/rules]  # not AGENTS.md or CLAUDE.md: notes for coding agents, no AI in the product

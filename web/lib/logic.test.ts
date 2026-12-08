@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { authorized, isPublic } from './auth.ts'
-import { AB_SINCE, ago, confusion, gmailUrl, isBusy, parseClaims, parseDrex, parseFacts, parseList, parseRepo, pct, queueNote, safeUrl, segments, whySkipped } from './logic.ts'
+import { AB_SINCE, FIT_THRESHOLD, UNGATED_THRESHOLD, threshold, ago, confusion, gmailUrl, isBusy, parseClaims, parseDrex, parseFacts, parseList, parseRepo, pct, queueNote, safeUrl, segments, whySkipped } from './logic.ts'
 
 test('segments: highlights claims, handles overlap and missing quotes', () => {
   const claims = [
@@ -26,14 +26,14 @@ test('parseClaims: bad JSON and bad shapes do not throw', () => {
   assert.deepEqual(parseClaims('[null,{"quote":1},{"quote":"q","source":"fact:x"}]'), [{ quote: 'q', source: 'fact:x' }])
 })
 
-test('confusion: Drex decision (not none, fit >= 0.35) against labels, whatever the status', () => {
+test('confusion: Drex decision (not none, fit >= threshold) against labels, whatever the status', () => {
   const row = (human_label: number | null, product: string | null, drex_fit: number | null, status = 'drafted') => ({ human_label, product, drex_fit, status })
   const c = confusion([
     row(1, 'router', 0.78),
-    row(1, 'docs', 0.35, 'sent'), // threshold is inclusive
+    row(1, 'docs', UNGATED_THRESHOLD, 'sent'), // threshold is inclusive
     row(0, 'drex', 0.5, 'rejected'),
     row(1, 'router', 0.9, 'skipped'), // Drex fit, skipped only for reachability
-    row(1, 'drex', 0.34, 'skipped'),
+    row(1, 'drex', UNGATED_THRESHOLD - 0.01, 'skipped'),
     row(0, 'none', 0.9, 'skipped'),
     row(1, null, null, 'new'), // not scored yet
     row(null, 'router', 0.9),
@@ -73,7 +73,10 @@ test('ago: minutes, then hours', () => {
 test('whySkipped: the pipeline reason first, else what the score says', () => {
   assert.equal(whySkipped('{"skip_reason":"no_email"}', 'router', 0.9), 'no_email')
   assert.equal(whySkipped('{"answers":{}}', 'none', 0.9), 'product: none')
-  assert.equal(whySkipped('{}', 'router', 0.2712), 'low fit (drex_fit 0.27 < 0.35)')
+  assert.equal(whySkipped('{}', 'router', 0.2712), `low fit (drex_fit 0.27 < ${UNGATED_THRESHOLD})`)
+  const gated = '{"answers":{"uses_not_provides":{"noul":0.5}}}'
+  assert.equal(whySkipped(gated, 'router', 0.0112), `low fit (drex_fit 0.01 < ${FIT_THRESHOLD})`)
+  assert.equal(whySkipped(gated, 'router', 0.2712), undefined)
   assert.equal(whySkipped(null, null, null), undefined)
   assert.equal(whySkipped('not json', 'router', 0.5), undefined)
 })
@@ -105,8 +108,8 @@ test('parseList: valid JSON of the wrong shape does not crash the page', () => {
 
 test('parseDrex: API response shape and junk', () => {
   const raw = '{"source":"haiku-fallback","skip_reason":"no email","answers":{"product":{"probabilities":{"none":0.1,"router":0.9,"x":"?"}},"worth_contacting":{"noul":0.8}}}'
-  assert.deepEqual(parseDrex(raw), { source: 'haiku-fallback', skipReason: 'no email', worth: 0.8, probabilities: [['router', 0.9], ['none', 0.1]] })
-  assert.deepEqual(parseDrex('"x"'), { source: undefined, skipReason: undefined, worth: undefined, probabilities: [] })
+  assert.deepEqual(parseDrex(raw), { contributesToTool: false, usesNotProvides: undefined, source: 'haiku-fallback', skipReason: 'no email', worth: 0.8, probabilities: [['router', 0.9], ['none', 0.1]] })
+  assert.deepEqual(parseDrex('"x"'), { contributesToTool: false, usesNotProvides: undefined, source: undefined, skipReason: undefined, worth: undefined, probabilities: [] })
 })
 
 test('AB_SINCE is a timestamp comparable with drafts.created_at as text', () => {
@@ -137,4 +140,18 @@ test('isBusy: a request left running by a killed worker does not count', () => {
   assert.equal(isBusy([{ status: 'running', started_at: '2026-12-08T11:50:00Z' }], now), true)
   assert.equal(isBusy([{ status: 'running', started_at: '2026-12-08T11:20:00Z' }], now), false)
   assert.equal(isBusy([{ status: 'queued', started_at: null }], now), false)
+})
+
+test('contributesToTool: only for a requested repository that provides rather than uses', () => {
+  const raw = (extra: string, uses: number) => `{${extra}"answers":{"uses_not_provides":{"noul":${uses}}}}`
+  assert.equal(parseDrex(raw('"requested":true,', 0.1)).contributesToTool, true)
+  assert.equal(parseDrex(raw('"requested":true,', 0.9)).contributesToTool, false)
+  assert.equal(parseDrex(raw('', 0.1)).contributesToTool, false)
+})
+
+test('threshold: the lower bar is only for gated scores', () => {
+  const gated = '{"answers":{"uses_not_provides":{"noul":0.5}}}'
+  assert.equal(threshold(gated), FIT_THRESHOLD)
+  for (const raw of [null, '{}', gated.replace('{"answers"', '{"requested":true,"answers"')])
+    assert.equal(threshold(raw), UNGATED_THRESHOLD)
 })

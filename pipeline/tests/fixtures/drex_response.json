@@ -7,7 +7,8 @@
       "confidence": 0.81,
       "probabilities": {"drex": 0.08, "router": 0.84, "browser": 0.01, "docs": 0.01, "search": 0.02, "finance": 0.01, "none": 0.03}
     },
-    "worth_contacting": {"type": "noul", "noul": 0.93, "confidence": 0.93}
+    "worth_contacting": {"type": "noul", "noul": 0.93, "confidence": 0.93},
+    "uses_not_provides": {"type": "noul", "noul": 1.0, "confidence": 1.0}
   },
   "usage": {"input_tokens": 500, "output_tokens": 212},
   "evaluation_time_ms": 142.6,

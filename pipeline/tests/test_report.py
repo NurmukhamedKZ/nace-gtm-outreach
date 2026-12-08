@@ -59,7 +59,7 @@ def test_numbers(conn):
     assert m["funnel"] == [("repos", 2), ("signals", 4), ("leads", 6), ("processed", 5), ("fit", 2), ("drafted", 2),
                            ("approved", 1), ("sent", 2), ("click", 1), ("reply", 0)]
     assert m["sent_dry_run"] == 1
-    # fit = product != 'none' and drex_fit >= 0.35: ann, bob, fay
+    # fit = product != 'none' and drex_fit >= the threshold: ann, bob, fay
     assert m["confusion"] == {"tp": 2, "fp": 1, "fn": 1, "tn": 1, "n": 5, "unreachable": 1}
     assert m["edited"] == 1
     assert m["reasons"] == [("bad_tone", 1)]

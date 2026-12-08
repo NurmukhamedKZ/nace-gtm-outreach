@@ -287,6 +287,11 @@ def imported(lines, i):
     return {w[-1] for w in words if w}, range(start, end + 1)  # "A as B" binds B
 
 
+def needles(patterns):
+    """A plain word of each pattern, lower case: a file without any of them need not go through the regexes."""
+    return {max(re.findall(r"\w+", IMPORT_NAMES.get(p, p).replace("-", " ")), key=len).lower() for _, p in patterns}
+
+
 def usages(lines, patterns):
     """(indexes of the lines that use one of the patterns, True if more than an import was found)."""
     names, imports, spans, used = set(), [], set(), []

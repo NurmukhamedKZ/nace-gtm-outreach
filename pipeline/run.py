@@ -12,6 +12,7 @@ import json
 import logging
 import os
 import random
+import re
 import secrets
 import sys
 import tarfile
@@ -190,7 +191,7 @@ def sources_for(cfg, signals):
     return sources
 
 
-FRAGMENTS, FRAGMENT_CHARS, SCAN_BYTES = 3, 8000, 10_000_000
+FRAGMENTS, FRAGMENT_CHARS, SCAN_BYTES = 3, 8000, 100_000_000
 
 
 def code_context(cfg, full_name, signals):
@@ -210,14 +211,18 @@ def code_context(cfg, full_name, signals):
         tree = [{"path": path, "type": "blob", "size": m.size} for path, m in members.items()]
         # same choice of files as `--repo`, all of them; read in archive order, seeking back in a gzip is slow
         order = {path: n for n, path in enumerate(rules.pick_files(tree, 0, len(tree)))}
-        found, scanned = [], 0
+        found, scanned, words = [], 0, rules.needles(patterns)
         for path, member in members.items():
             if path not in order:
                 continue
             scanned += member.size
             if scanned > SCAN_BYTES:
                 break  # ponytail: a huge code base is searched only in part, raise the cap if usages get missed
-            lines = archive.extractfile(member).read().decode(errors="replace").splitlines()
+            text = archive.extractfile(member).read().decode(errors="replace")
+            lower = text.lower()
+            if not any(word in lower for word in words):
+                continue
+            lines = text.splitlines()
             used, called = rules.usages(lines, patterns)
             if used:
                 rank = (not called, path not in own, not (folders and path.startswith(folders)), -len(used), order[path])
@@ -228,8 +233,9 @@ def code_context(cfg, full_name, signals):
         cut = rules.fragment(lines, used, FRAGMENT_CHARS // FRAGMENTS)
         sources.append({"file": path, "url": f"https://github.com/{full_name}/blob/{sha}/{quote(path)}",
                         "show": [x for _, x in cut], "repo": full_name,
-                        # a line with a hidden key is context only, never a quote
-                        "lines": [x for x in cut if not rules.is_comment(x[1]) and "<redacted>" not in x[1]]})
+                        # a hidden key or the first half of an import is context only, never a quote
+                        "lines": [x for x in cut if not rules.is_comment(x[1]) and "<redacted>" not in x[1]
+                                  and not re.match(r"\s*(?:from|import)\b.*[({]\s*$", x[1])]})
     return sources
 
 

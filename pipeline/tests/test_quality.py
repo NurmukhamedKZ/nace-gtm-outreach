@@ -502,6 +502,20 @@ def test_the_authors_own_diff_or_issue_stays_the_source(monkeypatch, kind):
     assert run.usage_sources(CFG, [own, DEPENDENCY | {"kind": "contributor", "snippet": "a.py:1\nimport litellm"}]) == []
 
 
+def test_every_catalog_pattern_survives_the_word_check():
+    for spec in CFG["products"].values():
+        for level, key in (("S", "strong"), ("M", "medium")):
+            for pattern in spec.get(key, []):
+                assert rules.needles([(level, pattern)]) != {""}
+    assert rules.needles([("S", "browser-use"), ("S", "@typesafe-ai/sdk")]) == {"browser", "typesafe"}
+
+
+def test_an_unfinished_import_is_not_quoted(monkeypatch):
+    Hub(monkeypatch).files = {"a/b": {"w.py": "from litellm import (\n    completion,\n)\ncompletion(m)\n"}}
+    [source] = run.usage_sources(CFG, [DEPENDENCY])
+    assert [text for _, text in source["lines"]] == ["    completion,", ")", "completion(m)"]
+
+
 def test_a_huge_download_is_given_up(monkeypatch):
     transport = httpx.MockTransport(lambda request: httpx.Response(200, content=b"x" * 100))
     monkeypatch.setattr(github, "client", lambda: httpx.Client(transport=transport, base_url="https://api.github.com"))

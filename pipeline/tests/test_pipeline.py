@@ -244,7 +244,8 @@ def test_check_draft():
     assert len(problems_of(f"40% cheaper, #1 model. {code} {link}")) == 2
     assert len(problems_of(f"90 percent. {code} {link}")) == 1  # Haiku's own words are not a source
     assert len(problems_of(f"no code link {link}")) == 1
-    assert len(problems_of(f"no tracking link {code}")) == 1
+    assert problems_of(f"a pull request ask has no tracking link {code}") == []
+    assert len(problems_of(f"twice {code} {link} {link}")) == 1
     assert len(problems_of(f"{code} {link} https://evil.example/x")) == 1
     assert problems_of("A technical comment.", "github") == []
     assert len(problems_of(f"See {code}", "github")) == 1

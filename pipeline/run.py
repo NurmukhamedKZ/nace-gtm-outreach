@@ -314,6 +314,7 @@ def write_draft(model, template, product, channel, person, evidence, link, note=
               + " search, finance).\n"
               + "Say nothing about the code beyond what the quoted line shows: not what it does at run time, what it is"
                 " for or how the project uses it, unless the quote itself says so.\n"
+              + "Numbers in FACTS are Nace's own claims: never present them as something the sender measured or saw.\n"
               + note
               + (f"LINK: {link}\nUse exactly two links: LINK, and one EVIDENCE url copied as is.\n"
                  if channel == "email" else "Do not use any links.\n")

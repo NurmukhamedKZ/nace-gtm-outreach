@@ -516,6 +516,13 @@ def test_an_unfinished_import_is_not_quoted(monkeypatch):
     assert [text for _, text in source["lines"]] == ["    completion,", ")", "completion(m)"]
 
 
+def test_the_draft_writer_may_not_claim_nace_numbers_as_its_own(monkeypatch):
+    prompts = []
+    monkeypatch.setattr(llm, "chat", lambda model, prompt: prompts.append(prompt) or '{"body": ""}')
+    run.write_draft("m", {"prompt": "p"}, "drex", "email", {"name": "A", "login": "a"}, [], "https://l")
+    assert "never present them as something the sender measured or saw" in prompts[0]
+
+
 def test_a_huge_download_is_given_up(monkeypatch):
     transport = httpx.MockTransport(lambda request: httpx.Response(200, content=b"x" * 100))
     monkeypatch.setattr(github, "client", lambda: httpx.Client(transport=transport, base_url="https://api.github.com"))

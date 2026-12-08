@@ -116,3 +116,17 @@ export async function lastRun() {
   )
   return row
 }
+
+/** Queues a repository for the local worker, unless it is already waiting or being analyzed. */
+export async function queueRepo(repo: string) {
+  await db.execute({
+    sql: `INSERT INTO repo_requests (repo, requested_at) SELECT ?, ? WHERE NOT EXISTS
+          (SELECT 1 FROM repo_requests WHERE lower(repo)=lower(?) AND status IN ('queued','running'))`,
+    args: [repo, new Date().toISOString(), repo],
+  })
+}
+
+/** "Leads from this repo" (alias l, the repo three times): a contributor's best code may live in another repo. */
+export const FROM_REPO = `(lower(l.repo)=lower(?)
+  OR l.login IN (SELECT login FROM signals WHERE lower(repo)=lower(?) AND login IS NOT NULL)
+  OR l.login IN (SELECT j.value FROM repo_requests q, json_each(q.stats,'$.logins') j WHERE lower(q.repo)=lower(?)))`

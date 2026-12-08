@@ -107,3 +107,17 @@ export function whySkipped(drexRaw: unknown, product: string | null, fit: number
   if (product === 'none') return 'product: none'
   if (fit !== null && fit < 0.35) return `low fit (drex_fit ${fit.toFixed(2)} < 0.35)`
 }
+
+/** "owner/name" or a github.com URL. It ends up in API paths, so the check is strict (same as pipeline/rules.py). */
+export function parseRepo(input: string) {
+  const text = input.trim()
+  const url = text.match(/^(?:https?:\/\/)?(?:www\.)?github\.com\/([^?#]*)/i)
+  const name = (url ? url[1].split('/').slice(0, 2).join('/') : text).replace(/\/$/, '').replace(/\.git$/, '')
+  return /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(name) && !/\/\.\.?$/.test(name) ? name : null
+}
+
+/** What to say about a request that is still waiting. `busy`: the worker is on another request. */
+export function queueNote(status: string, requestedAt: string, busy: boolean, now = new Date()) {
+  if (status !== 'queued' || now.getTime() - Date.parse(requestedAt) < 3 * 60_000) return
+  return busy ? 'waiting for the previous request' : 'worker offline: run scripts/local-cron.sh'
+}

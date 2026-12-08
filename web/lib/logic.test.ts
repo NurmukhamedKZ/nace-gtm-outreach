@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { authorized, isPublic } from './auth.ts'
-import { AB_SINCE, ago, confusion, gmailUrl, parseClaims, parseDrex, parseFacts, parseList, pct, safeUrl, segments, whySkipped } from './logic.ts'
+import { AB_SINCE, ago, confusion, gmailUrl, parseClaims, parseDrex, parseFacts, parseList, parseRepo, pct, queueNote, safeUrl, segments, whySkipped } from './logic.ts'
 
 test('segments: highlights claims, handles overlap and missing quotes', () => {
   const claims = [
@@ -111,4 +111,23 @@ test('parseDrex: API response shape and junk', () => {
 
 test('AB_SINCE is a timestamp comparable with drafts.created_at as text', () => {
   assert.match(AB_SINCE, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/)
+})
+
+test('parseRepo: owner/name or a github.com URL, nothing else', () => {
+  assert.equal(parseRepo(' acme/app.js '), 'acme/app.js')
+  assert.equal(parseRepo('https://github.com/Acme/app'), 'Acme/app')
+  assert.equal(parseRepo('github.com/acme/app.git'), 'acme/app')
+  assert.equal(parseRepo('https://www.github.com/acme/app/tree/main?tab=readme#x'), 'acme/app')
+  assert.equal(parseRepo('acme/app/'), 'acme/app')
+  for (const bad of ['', 'acme', 'acme/app/x', 'acme/..', 'acme/.', 'ac_me/app', 'a b/c', 'acme/app?x=1',
+    'https://gitlab.com/acme/app', 'https://github.com/acme', 'https://github.com.evil.io/acme/app', 'javascript:alert(1)'])
+    assert.equal(parseRepo(bad), null, bad)
+})
+
+test('queueNote: only a long wait with nothing running means the worker is off', () => {
+  const now = new Date('2026-12-08T12:00:00Z')
+  assert.equal(queueNote('queued', '2026-12-08T11:58:00Z', false, now), undefined)
+  assert.match(queueNote('queued', '2026-12-08T11:56:00Z', false, now)!, /worker offline: run scripts\/local-cron\.sh/)
+  assert.match(queueNote('queued', '2026-12-08T11:00:00Z', true, now)!, /previous/)
+  assert.equal(queueNote('done', '2026-12-08T11:00:00Z', false, now), undefined)
 })

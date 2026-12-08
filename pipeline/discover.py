@@ -1,7 +1,9 @@
-"""Three sources of signals: seed repos, code search, stargazers."""
+"""Sources of signals: seed repos, code search, stargazers, and one repository asked for by the user."""
+import base64
 import logging
 import sys
 from datetime import timedelta
+from urllib.parse import quote
 
 import db
 import github
@@ -22,6 +24,12 @@ query($owner: String!, $name: String!) {
 }"""
 
 
+def repo_row(data, full_name=None):
+    return {"full_name": data.get("full_name") or full_name, "description": data["description"],
+            "stars": data["stargazers_count"], "is_org": int(data["owner"]["type"] == "Organization"),
+            "fork": int(data["fork"]), "archived": int(data["archived"]), "pushed_at": data["pushed_at"]}
+
+
 class Discover:
     def __init__(self, conn, cfg):
         self.conn, self.cfg, self.now = conn, cfg, rules.now_utc()
@@ -33,10 +41,9 @@ class Discover:
     def repo(self, full_name):
         if full_name not in self._repos:
             data = github.get(f"/repos/{full_name}")
-            self._repos[full_name] = {
-                "full_name": full_name, "description": data["description"], "stars": data["stargazers_count"],
-                "is_org": int(data["owner"]["type"] == "Organization"), "fork": int(data["fork"]),
-                "archived": int(data["archived"]), "pushed_at": data["pushed_at"]}
+            if data.get("private"):  # a personal token can read private repos, we use public data only
+                raise ValueError("repository not found or not public")
+            self._repos[full_name] = repo_row(data, full_name)
             db.save_repo(self.conn, self._repos[full_name])
         return self._repos[full_name]
 
@@ -109,6 +116,72 @@ class Discover:
         if hit:
             self.add(login, repo=full_name, product=hit["product"], strength=hit["strength"], kind=kind, ref=ref,
                      url=item["html_url"], snippet=snippet, updated_at=item["updated_at"])
+
+    # --- one repository asked for by the user: core API only, the code search quota is the scheduled run's ---
+
+    def open_items(self, full_name):
+        """Up to 30 of the freshest open PRs and 30 issues, handled like a seed repo's."""
+        prs, issues = [], []
+        for page in range(1, 4):  # ponytail: looks at 300 items at most to find 30 of each
+            batch = github.get(f"/repos/{full_name}/issues", {
+                "state": "open", "sort": "updated", "direction": "desc", "per_page": 100, "page": page})
+            prs += [i for i in batch if "pull_request" in i]
+            issues += [i for i in batch if "pull_request" not in i]
+            if len(batch) < 100 or min(len(prs), len(issues)) >= 30:
+                break
+        prs, issues = prs[:30], issues[:30]
+        for item in prs + issues:
+            try:
+                self.seed_item(full_name, item)
+            except Exception as error:
+                log.warning("open item failed: %s", rules.describe(error))
+                self.errors += 1
+        return prs, issues
+
+    def hits(self, repo, manifests, code):
+        """Signals in the repository's own files, one per file and product, strongest first."""
+        full_name, found = repo["full_name"], {}
+        try:
+            tree = github.get(f"/repos/{full_name}/git/trees/HEAD", {"recursive": 1})["tree"]
+        except Exception as error:
+            if not github.is_gone(error):
+                raise
+            return []  # empty repository
+        for path in rules.pick_files(tree, manifests, code):
+            try:
+                data = github.get(f"/repos/{full_name}/contents/{quote(path)}")
+                text = base64.b64decode(data["content"]).decode(errors="replace")
+            except Exception as error:
+                log.warning("repository file failed: %s", rules.describe(error))
+                continue
+            for number, line in enumerate(text.splitlines(), 1):
+                match = rules.match_line(self.cfg, path, line, own=full_name.split("/")[1])
+                if match:
+                    found.setdefault((path, match[1]), {
+                        "strength": match[0], "product": match[1], "path": path, "line": number,
+                        "text": line.strip()[:200], "url": f"{data['html_url']}#L{number}"})
+        return rules.rank_hits(list(found.values()))
+
+    def own_hits(self, login):
+        """(repo, signals) from the person's 3 most recently pushed repositories that are not forks."""
+        repos = github.get(f"/users/{login}/repos", {"type": "owner", "sort": "pushed", "per_page": 30})
+        for data in [r for r in repos if not r["fork"]][:3]:
+            repo = repo_row(data)
+            if rules.repo_blocked(repo, self.cfg, self.now):
+                continue
+            hits = self.hits(repo, 3, 5)
+            if hits:
+                db.save_repo(self.conn, repo)
+                return repo, hits
+        return None, []
+
+    def contributor(self, login, repo, hits):
+        top = hits[0]
+        # signal_sources reads the first two lines back: "path:line", then the text of that line
+        snippet = f"{top['path']}:{top['line']}\n{top['text']}" + "".join(
+            f"\nalso {h['path']}:{h['line']}: {h['text']}" for h in hits[1:3])
+        self.add(login, repo=repo["full_name"], product=top["product"], strength=top["strength"],
+                 kind="contributor", ref=login, url=top["url"], snippet=snippet, updated_at=repo["pushed_at"])
 
     # --- code search ---
 

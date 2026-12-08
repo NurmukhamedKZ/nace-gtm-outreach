@@ -112,6 +112,17 @@ CREATE TABLE IF NOT EXISTS suppression (
   reason TEXT
 );
 
+CREATE TABLE IF NOT EXISTS repo_requests (      -- «Analyze repo» из дашборда; обрабатывает локальный воркер
+  id INTEGER PRIMARY KEY,
+  repo TEXT NOT NULL,                           -- owner/name
+  status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','running','done','failed')),
+  requested_at TEXT NOT NULL,
+  started_at TEXT,
+  finished_at TEXT,
+  stats TEXT,                                   -- JSON: {"contributors":..,"prs":..,"issues":..,"leads":..,"drafted":..}
+  error TEXT
+);
+
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
 INSERT OR IGNORE INTO settings VALUES ('mode', 'dry-run');   -- dry-run | live
 

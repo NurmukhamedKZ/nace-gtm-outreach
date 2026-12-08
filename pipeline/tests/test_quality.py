@@ -546,3 +546,10 @@ def test_a_letter_about_repository_code_does_not_call_it_theirs(env, monkeypatch
     assert run.process_lead(conn, CFG, *item, now) == "drafted"
     assert 'never "your code"' in hub.prompt
     assert "blob/s/app/llm.py#L2" in rows(env, "SELECT evidence FROM drafts")[0]["evidence"]
+
+
+def test_database_select_is_not_a_choice_signal():
+    cfg = rules.load_config()
+    for line in ('query := db.WithContext(ctx).Select("id")', "const rows = await supabase.from('t').select()",
+                 "stmt = select(User).where(User.id == 1)"):
+        assert not rules.match_line(cfg, "internal/dao/file.go", line), line

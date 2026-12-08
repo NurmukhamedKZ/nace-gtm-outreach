@@ -28,7 +28,7 @@ products:
     strong: [instructor, outlines, guidance, marvin, dspy, setfit, transformers,
              '@typesafe-ai/sdk', deepeval, ragas, promptfoo, trulens,
              guardrails-ai, nemoguardrails, llm-guard, langgraph, crewai, autogen, smolagents]
-    medium: [generate.choice, 'select(', logprobs=True, logit_bias, respond with only,
+    medium: [generate.choice, logprobs=True, logit_bias, respond with only,
              classify the following, answer yes or no, zero-shot-classification,
              TYPESAFE_BASE_URL, TYPESAFE_API_KEY, rate on a scale of, llm-rubric,
              which response is better, llama-guard, moderations.create,

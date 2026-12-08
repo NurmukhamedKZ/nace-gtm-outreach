@@ -97,6 +97,7 @@ type Drex = {
   skip_reason?: string
   requested?: boolean
   group?: string
+  role?: { rank?: unknown; commits?: unknown }
   answers?: {
     product?: { probabilities?: Record<string, unknown> }
     worth_contacting?: { noul?: unknown }
@@ -122,6 +123,27 @@ export function parseDrex(s: unknown) {
       .filter((e): e is [string, number] => typeof e[1] === 'number')
       .sort((x, y) => y[1] - x[1]),
   }
+}
+
+const SOURCE_NAMES: Record<string, string> = { pr: 'PR', issue: 'Issue', dependency: 'Dependency', code: 'Code', contributor: 'Contributor', stargazer: 'Stargazer' }
+
+/** Where the lead came from: "PR #123", "Code app.py". `source` is the SOURCE column of lib/db.ts. */
+export function sourceLabel(source: unknown) {
+  const s = parseJson<{ kind?: string; ref?: string; url?: unknown }>(source, {})
+  const name = SOURCE_NAMES[s.kind ?? '']
+  if (!name) return
+  // a contributor's ref is the login and a stargazer's the starred repository: neither adds anything here
+  const ref = s.kind === 'contributor' || s.kind === 'stargazer' ? '' : (s.ref?.split('/').pop() ?? '')
+  return { text: ref ? `${name} ${ref}` : name, url: safeUrl(s.url) }
+}
+
+/** The person's place in the repository. Never "maintainer": GitHub does not tell us that. */
+export function roleLabel(login: string, repo: string, drexRaw: unknown) {
+  if (login.toLowerCase() === repo.split('/')[0].toLowerCase()) return 'owner'
+  const role = parseJson<Drex>(drexRaw, {}).role
+  if (typeof role?.rank !== 'number') return
+  if (role.rank <= 3) return 'top contributor'
+  return typeof role.commits === 'number' ? `contributor · ${role.commits} commit${role.commits === 1 ? '' : 's'}` : 'contributor'
 }
 
 /** Why a lead was skipped: the pipeline's own reason, otherwise the scoring rule it failed. */

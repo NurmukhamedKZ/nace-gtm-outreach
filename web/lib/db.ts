@@ -24,6 +24,13 @@ export const CLIENT = "json_extract(l.drex_raw,'$.group') IS NOT 'integration'"
 /** Inbox queue order: in Drafted the integration leads form their own block below the clients. */
 export const INBOX_ORDER = `(l.status='drafted' AND NOT ${CLIENT}), l.score DESC, l.id`
 
+// SQLite does not resolve the outer `l` in a subquery's ORDER BY, hence two lookups instead of one sorted by repo
+const bestSignal = (where: string) => `(SELECT json_object('kind', s.kind, 'ref', s.ref, 'url', s.url) FROM signals s WHERE ${where}
+  ORDER BY CASE s.strength WHEN 'S' THEN 0 WHEN 'M' THEN 1 ELSE 2 END, s.updated_at DESC LIMIT 1)`
+
+/** The signal a lead came from (column `source`, alias l): in its own repository, the strongest, then the latest. */
+export const SOURCE = `coalesce(${bestSignal('s.login = l.login AND s.repo = l.repo')}, ${bestSignal('s.login = l.login')}) source`
+
 /** Which leads may be marked sent. A dry-run send never contacted anyone, so it can still be sent live. */
 export const SENDABLE: Record<Mode, string> = {
   'dry-run': "status='approved'",

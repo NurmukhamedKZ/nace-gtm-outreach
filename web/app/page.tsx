@@ -1,8 +1,8 @@
 import Link from 'next/link'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
-import { all, getMode, INBOX_ORDER, isSuppressed, lastRun } from '@/lib/db'
-import { ago, parseClaims, parseDrex, parseFacts, parseJson, parseList, safeUrl, STATUSES, whySkipped } from '@/lib/logic'
+import { all, getMode, INBOX_ORDER, isSuppressed, lastRun, SOURCE } from '@/lib/db'
+import { ago, parseClaims, parseDrex, parseFacts, parseJson, parseList, roleLabel, safeUrl, sourceLabel, STATUSES, whySkipped } from '@/lib/logic'
 import { DraftPane } from './draft-pane'
 import { Header } from './header'
 
@@ -11,12 +11,12 @@ type Lead = {
   score: number | null; score_breakdown: string | null; drex_raw: string | null; drex_fit: number | null; status: string
   human_label: number | null; reject_reason: string | null; contacted_at: string | null
   name: string | null; email: string | null; email_source: string | null; company: string | null
-  followers: number | null; blog: string | null; description: string | null; stars: number | null
+  followers: number | null; blog: string | null; description: string | null; stars: number | null; source: string | null
 }
 type Signal = { id: number; product: string; strength: string; kind: string; ref: string; url: string | null; snippet: string | null; repo: string }
 type Draft = { id: number; channel: string; subject: string | null; body: string; target_url: string | null; evidence: string | null; claims: string | null; edited: number; model: string | null }
 type Evidence = { id: string; file?: string; line?: number; quote?: string; url?: string; why_relevant?: string }
-const SELECT = `SELECT l.*, p.name, p.email, p.email_source, p.company, p.followers, p.blog, r.description, r.stars
+const SELECT = `SELECT l.*, p.name, p.email, p.email_source, p.company, p.followers, p.blog, r.description, r.stars, ${SOURCE}
   FROM leads l LEFT JOIN people p USING (login) LEFT JOIN repos r ON r.full_name = l.repo`
 const TABS = ['drafted', 'approved', 'skipped']
 
@@ -62,7 +62,8 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<Re
               {tab === 'drafted' && integration[i] && !integration[i - 1] && (
                 <h2 className="border-b border-hairline bg-surface-2 px-3 py-1">Integration · {integration.filter(Boolean).length}</h2>
               )}
-              <Link href={`/?q=${tab}&lead=${l.id}`} aria-current={l.id === lead?.id} className="flex items-center gap-2 border-b border-l-2 border-b-hairline border-l-transparent px-3 py-2 hover:bg-surface-2 aria-[current=true]:border-l-ink-muted aria-[current=true]:bg-surface-3">
+              <Link href={`/?q=${tab}&lead=${l.id}`} aria-current={l.id === lead?.id} className="block border-b border-l-2 border-b-hairline border-l-transparent px-3 py-2 hover:bg-surface-2 aria-[current=true]:border-l-ink-muted aria-[current=true]:bg-surface-3">
+                <span className="flex items-center gap-2">
                 <span className="min-w-0 flex-1 truncate">
                   <span className="font-medium text-ink">{l.login}</span> <span className="text-xs text-ink-subtle">{l.repo}</span>
                 </span>
@@ -70,6 +71,10 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<Re
                 {tab !== 'drafted' && integration[i] && <span className="pill">integration</span>}
                 {l.product && <span className="pill">{l.product}</span>}
                 <span className="w-8 text-right font-mono text-xs tabular-nums text-ink-muted">{l.score?.toFixed(2) ?? '—'}</span>
+                </span>
+                <span className="block truncate text-xs text-ink-subtle">
+                  {[sourceLabel(l.source)?.text, roleLabel(l.login, l.repo, l.drex_raw), l.description].filter(Boolean).join(' · ')}
+                </span>
               </Link>
             </li>
           ))}
@@ -115,6 +120,8 @@ async function Detail({ lead, tab, mode, prev, next }: { lead: Lead; tab: string
     }
   })
   const drex = parseDrex(lead.drex_raw)
+  const source = sourceLabel(lead.source)
+  const role = roleLabel(lead.login, lead.repo, lead.drex_raw)
   const score = parseJson<Record<string, number>>(lead.score_breakdown, {})
   const alt = parseList<string>(lead.alt_products)
   // GitHub profiles often store the blog without a scheme
@@ -132,6 +139,10 @@ async function Detail({ lead, tab, mode, prev, next }: { lead: Lead; tab: string
             <a className="ext font-medium" href={`https://github.com/${lead.login}`} target="_blank" rel="noreferrer">@{lead.login}</a>
             {' · '}<a className="ext" href={`https://github.com/${lead.repo}`} target="_blank" rel="noreferrer">{lead.repo}</a>
             {' · '}{lead.email ? <span className="font-mono text-xs text-ink-muted">{lead.email}</span> : <span className="text-ink-subtle">no public email</span>}
+          </p>
+          <p className="truncate text-xs text-ink-subtle" title={lead.description ?? ''}>
+            {source && <a className="ext" href={source.url} target="_blank" rel="noreferrer">{source.text}</a>}
+            {[role, lead.description].filter(Boolean).map((text) => ` · ${text}`)}
           </p>
           <p className="flex items-center gap-2 text-xs whitespace-nowrap text-ink-subtle">
             <span className="pill">{lead.product ?? 'not scored'}</span>

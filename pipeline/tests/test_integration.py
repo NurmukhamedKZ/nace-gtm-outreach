@@ -144,7 +144,7 @@ def test_the_backfill_moves_only_integrators_and_rescore_leaves_them_alone(env, 
               "none": ("skipped", None, 10, 0.1, "none", 0.9)}
     conn, _ = setup(env, hub, people)
     for n, (login, (status, label, score, uses, product, _)) in enumerate(people.items(), 1):
-        raw = json.dumps({"answers": {"uses_not_provides": {"noul": uses}}})
+        raw = json.dumps({"answers": {"uses_not_provides": {"noul": uses}}, "role": {"rank": 7, "commits": 3}})
         conn.execute("INSERT INTO leads (id,token,login,repo,status,human_label,score,product,drex_fit,drex_raw,channel)"
                      " VALUES (?,?,?,'alice/gw',?,?,?,?,0.7,?,'email')",
                      (n, f"t{n}", login, status, label, score, product, raw))
@@ -165,6 +165,7 @@ def test_the_backfill_moves_only_integrators_and_rescore_leaves_them_alone(env, 
     assert asked == ["best", "next", "plain"]
     assert (got["best"]["status"], got["best"]["channel"]) == ("drafted", "github")
     assert json.loads(got["best"]["drex_raw"])["group"] == "integration"
+    assert json.loads(got["best"]["drex_raw"])["role"] == {"rank": 7, "commits": 3}  # --integrations keeps it
     assert got["next"]["status"] == "skipped"
     assert json.loads(got["next"]["drex_raw"])["skip_reason"] == "duplicate_repo"
     for login in ("plain", "labeled", "approved", "client", "none"):

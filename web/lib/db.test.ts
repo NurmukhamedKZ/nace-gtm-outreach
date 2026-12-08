@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 process.env.DATABASE_URL = 'file:' + join(mkdtempSync(join(tmpdir(), 't2-')), 'test.db')
-const { db, all, transition, isSuppressed, suppress, SENDABLE, send, updateDraft, logClick, lastRun, queueRepo, FROM_REPO, CLIENT, INBOX_ORDER } = await import('./db.ts')
+const { db, all, transition, isSuppressed, suppress, SENDABLE, send, updateDraft, logClick, lastRun, queueRepo, FROM_REPO, CLIENT, INBOX_ORDER, SOURCE } = await import('./db.ts')
 
 before(async () => {
   for (const f of ['schema.sql', 'seed.sql']) await db.executeMultiple(readFileSync(new URL('../../db/' + f, import.meta.url), 'utf8'))
@@ -141,4 +141,16 @@ test('integration leads sink to the bottom of Drafted only, and are not client l
   assert.deepEqual(await queue('approved'), [904, 905])
   const client = await all<{ id: number }>(`SELECT l.id FROM leads l WHERE l.repo='g/h' AND ${CLIENT} ORDER BY l.id`)
   assert.deepEqual(client.map((r) => r.id), [902, 903, 905])
+})
+
+test('SOURCE: the signal in the lead own repository, strongest, then latest', async () => {
+  await db.execute("INSERT INTO leads (id,token,login,repo) VALUES (910,'s910','src-user','o/mine')")
+  const add = (repo: string, strength: string, ref: string, at: string) =>
+    db.execute({ sql: "INSERT INTO signals (repo,login,product,strength,kind,ref,url,updated_at) VALUES (?,'src-user','drex',?,'pr',?,'u',?)", args: [repo, strength, ref, at] })
+  await add('o/other', 'S', '#1', '2026-12-08')
+  await add('o/mine', 'W', '#2', '2026-12-08')
+  await add('o/mine', 'M', '#3', '2026-12-01')
+  await add('o/mine', 'M', '#4', '2026-12-05')
+  const [row] = await all<{ source: string }>(`SELECT ${SOURCE} FROM leads l WHERE l.id=910`)
+  assert.deepEqual(JSON.parse(row.source), { kind: 'pr', ref: '#4', url: 'u' })
 })

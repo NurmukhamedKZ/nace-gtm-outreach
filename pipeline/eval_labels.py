@@ -32,7 +32,7 @@ def main(path):
     people = run.signals_by_login(conn, cfg)
     repos = {r["full_name"]: dict(r) for r in conn.execute("SELECT * FROM repos").fetchall()}
     pushed = {name: r["pushed_at"] for name, r in repos.items()}
-    labels, before, scores = {}, {}, {}
+    labels, before, scores, after = {}, {}, {}, {}
     with open(path, newline="") as f:
         for row in csv.DictReader(f):
             lead = conn.execute("SELECT * FROM leads WHERE id=?", (row["lead_id"],)).fetchone()
@@ -43,7 +43,7 @@ def main(path):
                              key=lambda s: (rules.WEIGHT[s["strength"]], s["updated_at"] or ""))
             repo = repos[rules.group(signals, pushed, now)["best"]["repo"] if signals else lead["repo"]]
             person = run.enrich(conn, lead["login"], now)
-            result, drex_fit, _ = run.judge(cfg, lead["login"], person, repo, signals, False, now)
+            result, drex_fit, after[key] = run.judge(cfg, lead["login"], person, repo, signals, False, now)
             product = result.get("answers", {}).get("product", {}).get("choice")
             scores[key] = drex_fit if product not in (None, "none") else None
             uses = result.get("answers", {}).get("uses_not_provides", {}).get("noul")
@@ -55,7 +55,7 @@ def main(path):
         return {key: fit is not None and fit >= threshold for key, fit in scores.items()}
 
     print("\n" + line(f"before (>= {OLD_THRESHOLD})", before, labels))
-    print(line(f"after (>= {rules.FIT_THRESHOLD})", picked(rules.FIT_THRESHOLD), labels))
+    print(line("after (current rules)", after, labels))  # the bar differs by lead: rules.threshold()
     print("\nthreshold sweep on these labels (training data, not a measurement):")
     for threshold in (0.01, 0.02, 0.03, 0.05, 0.08, 0.09, 0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.5):
         print(line(f"  >= {threshold}", picked(threshold), labels))

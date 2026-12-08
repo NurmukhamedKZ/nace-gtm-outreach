@@ -51,10 +51,10 @@ def fit(result, gate=True):
 
 
 def candidate(result):
-    """A tool good enough to ask whether it takes plug-in engines. Never a repository the team picked:
-    there they asked to write to its contributors."""
+    """A tool good enough to ask whether it takes plug-in engines. Never a repository the team picked (there they
+    asked to write to its contributors), never an issue author (a user of the tool, not its maker)."""
     answers = result["answers"]
-    return (not result.get("requested") and answers["product"]["choice"] != "none"
+    return (not (result.get("requested") or result.get("issue_author")) and answers["product"]["choice"] != "none"
             and float(answers["uses_not_provides"]["noul"]) < 0.5
             and fit(result, gate=False) >= rules.UNGATED_THRESHOLD)
 

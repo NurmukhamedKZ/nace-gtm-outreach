@@ -36,7 +36,6 @@ export async function Header({ active }: { active: (typeof NAV)[number][0] }) {
         </form>
       </details>
     </header>
-    <div className="art-strip" aria-hidden />
     </>
   )
 }

@@ -1,7 +1,7 @@
 import Link from 'next/link'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
-import { all, getMode, isSuppressed, lastRun } from '@/lib/db'
+import { all, getMode, INBOX_ORDER, isSuppressed, lastRun } from '@/lib/db'
 import { ago, parseClaims, parseDrex, parseFacts, parseJson, parseList, safeUrl, STATUSES, whySkipped } from '@/lib/logic'
 import { DraftPane } from './draft-pane'
 import { Header } from './header'
@@ -35,13 +35,14 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<Re
   const picked = Number(sp.lead) ? (await all<Lead>(`${SELECT} WHERE l.id=?`, [Number(sp.lead)]))[0] : undefined
   const tab = STATUSES.includes(String(sp.q)) ? String(sp.q) : (picked?.status ?? 'drafted')
   const [queue, counts, mode, run] = await Promise.all([
-    all<Lead>(`${SELECT} WHERE l.status=? ORDER BY l.score DESC, l.id`, [tab]),
+    all<Lead>(`${SELECT} WHERE l.status=? ORDER BY ${INBOX_ORDER}`, [tab]),
     all<{ status: string; n: number }>('SELECT status, count(*) n FROM leads GROUP BY status'),
     getMode(),
     lastRun(),
   ])
   const lead = picked ?? queue[0]
   const index = queue.findIndex((l) => l.id === lead?.id)
+  const integration = queue.map((l) => parseDrex(l.drex_raw).integration)
 
   return (
     <>
@@ -56,13 +57,17 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<Re
           ))}
         </div>
         <ul className="min-h-0 flex-1 overflow-auto">
-          {queue.map((l) => (
+          {queue.map((l, i) => (
             <li key={l.id}>
+              {tab === 'drafted' && integration[i] && !integration[i - 1] && (
+                <h2 className="border-b border-hairline bg-surface-2 px-3 py-1">Integration · {integration.filter(Boolean).length}</h2>
+              )}
               <Link href={`/?q=${tab}&lead=${l.id}`} aria-current={l.id === lead?.id} className="flex items-center gap-2 border-b border-l-2 border-b-hairline border-l-transparent px-3 py-2 hover:bg-surface-2 aria-[current=true]:border-l-ink-muted aria-[current=true]:bg-surface-3">
                 <span className="min-w-0 flex-1 truncate">
                   <span className="font-medium text-ink">{l.login}</span> <span className="text-xs text-ink-subtle">{l.repo}</span>
                 </span>
                 {l.human_label !== null && <span className="text-xs text-ink-subtle" title={l.human_label ? 'labeled fit' : 'labeled no fit'}>{l.human_label ? '✓' : '✗'}</span>}
+                {tab !== 'drafted' && integration[i] && <span className="pill">integration</span>}
                 {l.product && <span className="pill">{l.product}</span>}
                 <span className="w-8 text-right font-mono text-xs tabular-nums text-ink-muted">{l.score?.toFixed(2) ?? '—'}</span>
               </Link>
@@ -131,6 +136,7 @@ async function Detail({ lead, tab, mode, prev, next }: { lead: Lead; tab: string
           <p className="flex items-center gap-2 text-xs whitespace-nowrap text-ink-subtle">
             <span className="pill">{lead.product ?? 'not scored'}</span>
             {lead.drex_fit !== null && <span className="tabular-nums">fit {lead.drex_fit.toFixed(2)}</span>}
+            {drex.integration && <span className="pill">integration</span>}
             {drex.contributesToTool && <span className="pill">contributes to a tool</span>}
             {drex.source === 'haiku-fallback' && <span className="pill bg-evidence text-evidence-ink">haiku-fallback</span>}
             {lead.status === 'skipped' && <span>skipped: {whySkipped(lead.drex_raw, lead.product, lead.drex_fit) ?? 'no reason'}</span>}

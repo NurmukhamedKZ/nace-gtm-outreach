@@ -108,8 +108,9 @@ test('parseList: valid JSON of the wrong shape does not crash the page', () => {
 
 test('parseDrex: API response shape and junk', () => {
   const raw = '{"source":"haiku-fallback","skip_reason":"no email","answers":{"product":{"probabilities":{"none":0.1,"router":0.9,"x":"?"}},"worth_contacting":{"noul":0.8}}}'
-  assert.deepEqual(parseDrex(raw), { contributesToTool: false, usesNotProvides: undefined, source: 'haiku-fallback', skipReason: 'no email', worth: 0.8, probabilities: [['router', 0.9], ['none', 0.1]] })
-  assert.deepEqual(parseDrex('"x"'), { contributesToTool: false, usesNotProvides: undefined, source: undefined, skipReason: undefined, worth: undefined, probabilities: [] })
+  assert.deepEqual(parseDrex(raw), { contributesToTool: false, integration: false, usesNotProvides: undefined, source: 'haiku-fallback', skipReason: 'no email', worth: 0.8, probabilities: [['router', 0.9], ['none', 0.1]] })
+  assert.equal(parseDrex('{"group":"integration"}').integration, true)
+  assert.deepEqual(parseDrex('"x"'), { contributesToTool: false, integration: false, usesNotProvides: undefined, source: undefined, skipReason: undefined, worth: undefined, probabilities: [] })
 })
 
 test('AB_SINCE is a timestamp comparable with drafts.created_at as text', () => {

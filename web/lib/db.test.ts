@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 process.env.DATABASE_URL = 'file:' + join(mkdtempSync(join(tmpdir(), 't2-')), 'test.db')
-const { db, all, transition, isSuppressed, suppress, SENDABLE, send, updateDraft, logClick, lastRun, queueRepo, FROM_REPO } = await import('./db.ts')
+const { db, all, transition, isSuppressed, suppress, SENDABLE, send, updateDraft, logClick, lastRun, queueRepo, FROM_REPO, CLIENT, INBOX_ORDER } = await import('./db.ts')
 
 before(async () => {
   for (const f of ['schema.sql', 'seed.sql']) await db.executeMultiple(readFileSync(new URL('../../db/' + f, import.meta.url), 'utf8'))
@@ -126,4 +126,19 @@ test('FROM_REPO: leads by their repo, a signal there, or the analysis of it', as
       ('me/target','failed','x','{}'), ('me/target','queued','x',NULL);`)
   const rows = await all<{ login: string }>(`SELECT l.login FROM leads l WHERE ${FROM_REPO} ORDER BY l.id`, Array(3).fill('Me/Target'))
   assert.deepEqual(rows.map((r) => r.login), ['direct', 'signalled', 'collected'])
+})
+
+test('integration leads sink to the bottom of Drafted only, and are not client leads', async () => {
+  const add = (id: number, status: string, score: number, raw: string | null) =>
+    db.execute({ sql: "INSERT INTO leads (id,token,login,repo,status,score,drex_raw) VALUES (?,?,?,'g/h',?,?,?)", args: [id, `g${id}`, `g${id}`, status, score, raw] })
+  await add(901, 'drafted', 9, '{"group":"integration"}')
+  await add(902, 'drafted', 1, null)
+  await add(903, 'drafted', 2, '{"source":"drex"}')
+  await add(904, 'approved', 9, '{"group":"integration"}')
+  await add(905, 'approved', 1, '{}')
+  const queue = async (status: string) => (await all<{ id: number }>(`SELECT l.id FROM leads l WHERE l.repo='g/h' AND l.status=? ORDER BY ${INBOX_ORDER}`, [status])).map((r) => r.id)
+  assert.deepEqual(await queue('drafted'), [903, 902, 901])
+  assert.deepEqual(await queue('approved'), [904, 905])
+  const client = await all<{ id: number }>(`SELECT l.id FROM leads l WHERE l.repo='g/h' AND ${CLIENT} ORDER BY l.id`)
+  assert.deepEqual(client.map((r) => r.id), [902, 903, 905])
 })

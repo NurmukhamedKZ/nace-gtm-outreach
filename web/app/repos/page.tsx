@@ -52,7 +52,7 @@ export default async function Repos({ searchParams }: { searchParams: Promise<Re
           })}
         </tbody>
       </table>
-      {requests.length === 0 && <p className="p-4 text-ink-subtle">No repositories analyzed yet.</p>}
+      {requests.length === 0 && <div className="empty mt-4"><p>No repositories analyzed yet.</p></div>}
     </div>
     </main>
     </>

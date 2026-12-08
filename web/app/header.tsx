@@ -9,11 +9,12 @@ export async function Header({ active }: { active: (typeof NAV)[number][0] }) {
   const mode = await getMode()
   const live = mode === 'live'
   return (
+    <>
     <header className="flex items-center gap-4 border-b border-hairline bg-chrome px-4 py-2">
       <strong className="font-semibold tracking-tight">Nace outreach</strong>
       <nav className="flex gap-1">
         {NAV.map(([href, label]) => (
-          <Link key={href} href={href} aria-current={href === active ? 'page' : undefined} className="rounded-md px-2 py-1 font-medium text-ink-subtle hover:bg-surface-2 hover:text-ink aria-[current=page]:bg-primary/15 aria-[current=page]:text-link">
+          <Link key={href} href={href} aria-current={href === active ? 'page' : undefined} className="rounded-md px-2 py-1 font-medium text-ink-subtle hover:bg-surface-2 hover:text-ink aria-[current=page]:bg-surface-2 aria-[current=page]:text-ink aria-[current=page]:underline aria-[current=page]:underline-offset-4">
             {label}
           </Link>
         ))}
@@ -35,5 +36,7 @@ export async function Header({ active }: { active: (typeof NAV)[number][0] }) {
         </form>
       </details>
     </header>
+    <div className="art-strip" aria-hidden />
+    </>
   )
 }

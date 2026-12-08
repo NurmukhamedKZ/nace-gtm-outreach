@@ -1,18 +1,18 @@
 import Link from 'next/link'
 import { all } from '@/lib/db'
-import { ago, parseJson, queueNote } from '@/lib/logic'
+import { ago, isBusy, parseJson, queueNote } from '@/lib/logic'
 import { analyzeRepo } from '../actions'
 import { Header } from '../header'
 import { AutoRefresh } from './auto-refresh'
 
-type Request = { id: number; repo: string; status: string; requested_at: string; stats: string | null; error: string | null }
+type Request = { id: number; repo: string; status: string; requested_at: string; started_at: string | null; stats: string | null; error: string | null }
 const COUNTS = ['contributors', 'prs', 'issues', 'leads', 'drafted'] as const
 
 export default async function Repos({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const invalid = !!(await searchParams).invalid
   const requests = await all<Request>('SELECT * FROM repo_requests ORDER BY id DESC LIMIT 20')
-  const busy = requests.some((r) => r.status === 'running')
-  const open = busy || requests.some((r) => r.status === 'queued')
+  const busy = isBusy(requests)
+  const open = requests.some((r) => r.status === 'queued' || r.status === 'running')
 
   return (
     <>

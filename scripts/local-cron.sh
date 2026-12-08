@@ -3,7 +3,8 @@
 # - every 30 s: repositories queued by "Analyze repo" in the dashboard
 # - every 3 h: the full pipeline run, in the background (it takes about an hour); never two at once.
 #   The first one starts 3 h after the worker does, so a restart costs nothing.
-# Fallback while GitHub Actions is blocked for the account; stop it once Actions runs again.
+# The full runs stand in for GitHub Actions (blocked for the account). If Actions comes back, drop them
+# from here, but keep the worker: only it serves the repository queue.
 cd "$(dirname "$0")/.." || exit 1
 LOG=pipeline-loop.log
 EVERY=10800

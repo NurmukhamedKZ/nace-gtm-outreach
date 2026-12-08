@@ -121,3 +121,8 @@ export function queueNote(status: string, requestedAt: string, busy: boolean, no
   if (status !== 'queued' || now.getTime() - Date.parse(requestedAt) < 3 * 60_000) return
   return busy ? 'waiting for the previous request' : 'worker offline: run scripts/local-cron.sh'
 }
+
+/** Is the worker on a request right now? One "running" for half an hour was left by a killed worker. */
+export function isBusy(requests: { status: string; started_at: string | null }[], now = new Date()) {
+  return requests.some((r) => r.status === 'running' && !!r.started_at && now.getTime() - Date.parse(r.started_at) < 30 * 60_000)
+}

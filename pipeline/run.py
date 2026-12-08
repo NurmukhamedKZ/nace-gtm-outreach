@@ -48,7 +48,7 @@ def build_leads(conn, dirty, staff, now, only=None):
             continue
         lead = leads.get(login)
         if lead and lead["status"] == "skipped" and login in dirty:
-            conn.execute("UPDATE leads SET status='new' WHERE id=?", (lead["id"],))  # something changed, look again
+            conn.execute("UPDATE leads SET status='new' WHERE id=? AND status='skipped'", (lead["id"],))  # look again
         elif lead and lead["status"] != "new":
             continue  # ponytail: a drafted or contacted person is never re-opened, revisit after the 90 days
         group = rules.group(signals, pushed, now)
@@ -293,12 +293,13 @@ def process_lead(conn, cfg, login, signals, group, repo, now):
     model = draft_model()
     before = dict(llm.meter)
     note = ""
-    if best["kind"] == "contributor":
-        if best["repo"].split("/")[0].lower() == login.lower():
-            note = f"The EVIDENCE is from their own repository {best['repo']}.\n"
-        else:
-            note = (f"The RECIPIENT is a contributor to {best['repo']} and did not necessarily write the EVIDENCE"
-                    f' lines: say "in {best["repo"]}", never "your code" or "you wrote".\n')
+    # any of their signals may end up in EVIDENCE, not only the best one
+    contributed = next((s["repo"] for s in signals if s["kind"] == "contributor"), None)
+    if contributed and contributed.split("/")[0].lower() == login.lower():
+        note = f"{contributed} is the RECIPIENT's own repository.\n"
+    elif contributed:
+        note = (f"The RECIPIENT is a contributor to {contributed} and did not necessarily write the EVIDENCE lines"
+                f' from its files: say "in {contributed}", never "your code" or "you wrote".\n')
     draft = write_draft(model, template, product, channel, person, evidence, link, note)
     if not draft["body"]:
         return finish("skipped", "comment_not_relevant")
@@ -411,7 +412,8 @@ def analyze(conn, args, request_id, name, stats, shown):
     now = rules.now_utc()
     found = Discover(conn, cfg)
     try:
-        repo = found.repo(name)  # no fork, archive or age filter: the user asked for this one
+        # GitHub's own spelling of the name; no fork, archive or age filter: the user asked for this one
+        repo = found.repo(github.get(f"/repos/{name}").get("full_name") or name)
     except Exception as error:
         if not github.is_gone(error):
             raise
@@ -437,6 +439,9 @@ def analyze(conn, args, request_id, name, stats, shown):
         # ponytail: maintainers = seen on the fetched PRs/issues, the owner and public org members
         staff = found.staff | {owner} | {m["login"] for m in members}
         cfg = cfg | {"seed_repos": [*cfg["seed_repos"], full_name]}  # so vendor_staff() covers this owner
+        # decide now: whoever stays 'new' goes to the scheduled run, which knows nothing about this owner
+        profiles = {r["login"]: r for r in conn.execute("SELECT login, company, email FROM people").fetchall()}
+        staff |= {login for login in contributors if login in profiles and vendor_staff(cfg, profiles[login])}
 
     authors = {(item["user"] or {}).get("login") for item in prs + issues}
     signalled = {r[0] for r in conn.execute("SELECT login FROM signals WHERE repo=?", (full_name,)).fetchall()}

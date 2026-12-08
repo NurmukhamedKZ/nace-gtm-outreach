@@ -96,6 +96,8 @@ def match_line(cfg, path, line, own=None):
     if is_comment(line):
         return None
     is_manifest = bool(MANIFEST.search(path))
+    if is_manifest and re.match(r'\s*"?(name|description|keywords|summary)"?\s*[=:]', line):
+        return None  # "style guidance for notes" is prose, not a dependency
     is_import = line.lstrip().startswith(("import ", "from "))
     if is_manifest or is_import:
         for product, spec in cfg["products"].items():
@@ -181,9 +183,10 @@ def pick_files(tree, manifests, code):
 
 
 def rank_hits(hits):
-    """Strongest first; among equals the product the repository shows most often."""
+    """Strongest first; among equals code before a dependency list, then the product seen most often."""
     often = Counter(h["product"] for h in hits)
-    return sorted(hits, key=lambda h: (WEIGHT[h["strength"]], often[h["product"]]), reverse=True)
+    return sorted(hits, reverse=True,
+                  key=lambda h: (WEIGHT[h["strength"]], not MANIFEST.search(h["path"]), often[h["product"]]))
 
 
 # --- filter ---

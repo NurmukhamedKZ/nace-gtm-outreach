@@ -11,6 +11,7 @@ import github
 import llm
 import rules
 import run
+from discover import Discover
 from test_pipeline import Fakes, env, http_error, rows  # noqa: F401 (env is a fixture)
 
 APP = "from litellm import Router\nr = Router(model_list=m)\n"
@@ -27,6 +28,8 @@ class Hub(Fakes):
         self.emails = {"alice": "alice@alice.dev", "bob": "bob@bob.dev"}
         self.own = {}  # login -> own repos
         self.paths = []
+        self.items, self.members = [], []  # open PRs and issues, public org members
+        self.owner_type = "User"
         # the code search quota belongs to the scheduled run, which may be going on right now
         monkeypatch.setattr(github, "search_code", lambda q: pytest.fail("code search"))
 
@@ -36,8 +39,15 @@ class Hub(Fakes):
         if path == "/repos/alice/gw/contributors":
             return [{"login": "alice", "type": "User"}, {"login": "ci-robot", "type": "User"},
                     {"login": "bob", "type": "User"}]
-        if path.endswith(("/issues", "/orgs", "/commits", "/public_members")):
+        if path == "/repos/alice/gw/issues":
+            return self.items
+        if path.endswith("/public_members"):
+            return [{"login": m} for m in self.members]
+        if path.endswith(("/orgs", "/commits")):
             return []
+        if "/pulls/" in path:
+            return [{"filename": "new.py", "blob_url": "https://github.com/alice/gw/blob/s/new.py",
+                     "patch": "@@ -0,0 +1 @@\n+r = Router(model_list=m)"}]
         if parts[0] == "users" and len(parts) == 2:
             return {"email": self.emails.get(parts[1]), "blog": f"https://{parts[1]}.dev", "followers": 1}
         if parts[0] == "users":
@@ -48,7 +58,7 @@ class Hub(Fakes):
         if len(parts) == 3:
             return {"full_name": full, "private": self.private, "description": "gateway", "default_branch": "main",
                     "stargazers_count": self.stars, "fork": True, "archived": True, "pushed_at": self.updated,
-                    "owner": {"login": parts[1], "type": "User"}}
+                    "owner": {"login": parts[1], "type": self.owner_type}}
         if parts[3] == "git":
             return {"tree": [{"path": p, "type": "blob", "size": len(t)} for p, t in self.files[full].items()]}
         name = "/".join(parts[4:])
@@ -140,7 +150,95 @@ def test_big_repo_maintainers_are_set_aside(env, monkeypatch):
     hub.stars, hub.emails["bob"] = 1000, "bob@alice.io"  # bob works for the owner
     run.main(["--repo", "alice/gw"])
     assert skips(env) == {"alice": ("skipped", "vendor_staff"), "bob": ("skipped", "vendor_staff")}
-    assert llm.SONNET not in hub.calls
+    assert hub.calls == []
+
+
+def pull(login, updated, association="CONTRIBUTOR"):
+    return {"number": 4, "title": "t", "body": "", "updated_at": updated, "pull_request": {},
+            "html_url": "https://github.com/alice/gw/pull/4", "user": {"login": login, "type": "User"},
+            "author_association": association}
+
+
+def test_open_pull_requests_are_signals_and_repo_code_is_not_called_theirs(env, monkeypatch):
+    hub = Hub(monkeypatch)
+    hub.updated = rules.iso(datetime.now(timezone.utc) - timedelta(days=3))
+    # carol is no contributor; bob's PR is newer than the repo's last push, so it is his best signal
+    hub.items = [pull("bob", rules.iso(datetime.now(timezone.utc))),
+                 {**pull("carol", hub.updated), "number": 5, "title": "rate limit errors", "pull_request": None}]
+    del hub.items[1]["pull_request"]
+    prompts = []
+    real = hub.chat
+    monkeypatch.setattr(llm, "chat", lambda model, prompt: prompts.append(prompt) or real(model, prompt))
+    run.main(["--repo", "alice/gw"])
+    stats = requests_(env)[0]["stats"]
+    assert (stats["prs"], stats["issues"], sorted(stats["logins"])) == (1, 1, ["alice", "bob", "carol"])
+    assert [r["kind"] for r in rows(env, "SELECT kind FROM signals WHERE login='bob' ORDER BY kind")] == ["contributor", "pr"]
+    [bobs] = [p for p in prompts if "RECIPIENT: bob" in p]
+    assert "did not necessarily write" in bobs
+
+
+def test_maintainers_by_association_and_membership(env, monkeypatch):
+    hub = Hub(monkeypatch)
+    hub.stars, hub.owner_type, hub.members = 5000, "Organization", ["bob"]
+    hub.items = [pull("dan", hub.updated, "MEMBER")]
+    run.main(["--repo", "alice/gw"])
+    assert {login: reason for login, (_, reason) in skips(env).items()} == dict.fromkeys(
+        ("alice", "bob", "dan"), "vendor_staff")
+
+
+def test_staff_beyond_the_draft_limit_are_set_aside_too(env, monkeypatch):
+    """Left 'new', the scheduled run would not know they work for this repository's owner."""
+    hub = Hub(monkeypatch)
+    hub.stars, hub.emails["bob"] = 1000, "bob@alice.io"
+    run.main(["--repo", "alice/gw", "--limit", "0"])
+    assert skips(env)["bob"] == ("skipped", "vendor_staff")
+
+
+def test_code_beats_a_manifest_and_prose_is_no_dependency():
+    cfg = rules.load_config()
+    hit = {"strength": "S", "product": "router"}
+    manifest, code = hit | {"path": "pyproject.toml"}, hit | {"path": "app.py"}
+    assert rules.rank_hits([manifest, code])[0] == code
+    medium = hit | {"strength": "M", "path": "app.py"}
+    assert rules.rank_hits([medium, manifest])[0] == manifest
+    for line in ('description = "Style guidance for unstructured notes"', '  "keywords": ["langchain"],'):
+        assert rules.match_line(cfg, "pyproject.toml", line) is None
+    assert rules.match_line(cfg, "pyproject.toml", 'dependencies = ["guidance"]')[0] == "S"
+
+
+def test_scheduled_sources_keep_the_name_they_asked_for(env, monkeypatch):
+    """A renamed repository answers with its new name while signals are stored under the old one."""
+    monkeypatch.setattr(github, "get", lambda path, params=None, accept=None: {
+        "full_name": "carol/new", "description": None, "stargazers_count": 0, "owner": {"type": "User"},
+        "fork": False, "archived": False, "pushed_at": None})
+    found = Discover(db.connect(f"file:{env}/t.db"), rules.load_config())
+    assert found.repo("carol/old")["full_name"] == "carol/old"
+
+
+def test_a_stale_snapshot_does_not_reopen_a_drafted_lead(env):
+    conn = db.connect(f"file:{env}/t.db")
+    now = datetime.now(timezone.utc)
+    db.save_repo(conn, {"full_name": "a/b", "description": None, "stars": 0, "is_org": 0, "fork": 0,
+                        "archived": 0, "pushed_at": rules.iso(now)})
+    db.upsert_signal(conn, {"repo": "a/b", "login": "u", "product": "router", "strength": "M", "kind": "code",
+                            "ref": "f", "url": "u", "snippet": "s", "updated_at": rules.iso(now)})
+    conn.execute("INSERT INTO leads (token,login,repo,status) VALUES ('t','u','a/b','skipped')")
+    conn.commit()
+
+    class Other:
+        """Another process drafts the lead right after this one has read the table."""
+        commit = conn.commit
+
+        def execute(self, sql, params=()):
+            result = conn.execute(sql, params)
+            if sql.startswith("SELECT id, login, status"):
+                rows_ = result.fetchall()
+                conn.execute("UPDATE leads SET status='drafted'")
+                return type("R", (), {"fetchall": lambda self: rows_})()
+            return result
+
+    run.build_leads(Other(), {"u"}, set(), now)
+    assert conn.execute("SELECT status FROM leads").fetchone()[0] == "drafted"
 
 
 def test_contributor_without_signals_in_the_repo_is_judged_by_own_repos(env, monkeypatch):
@@ -156,7 +254,7 @@ def test_contributor_without_signals_in_the_repo_is_judged_by_own_repos(env, mon
     assert sorted(requests_(env)[0]["stats"]["logins"]) == ["alice", "bob"]  # both show up under the repo
     assert rows(env, "SELECT repo FROM leads WHERE login='alice'") == [{"repo": "alice/gw"}]
     assert rows(env, "SELECT blog FROM people WHERE login='alice'") == [{"blog": "https://alice.dev"}]
-    assert "their own repository" in hub.prompt
+    assert "own repository" in hub.prompt
 
 
 def test_suppressed_contributor_is_listed_but_never_scored(env, monkeypatch):
@@ -177,7 +275,7 @@ def test_bad_request_fails_and_the_queue_goes_on(env, monkeypatch, repo, private
     enqueue(env, repo)
     run.main(["--queue"])
     assert [r["status"] for r in requests_(env)] == ["failed", "failed"]
-    assert "public" in requests_(env)[0]["error"] or "owner/name" in requests_(env)[0]["error"]
+    assert ("owner/name" if repo.endswith("..") else "not public") in requests_(env)[0]["error"]
     assert rows(env, "SELECT * FROM signals") == [] and hub.calls == []
 
 

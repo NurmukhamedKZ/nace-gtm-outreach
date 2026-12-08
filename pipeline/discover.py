@@ -25,7 +25,7 @@ query($owner: String!, $name: String!) {
 
 
 def repo_row(data, full_name=None):
-    return {"full_name": data.get("full_name") or full_name, "description": data["description"],
+    return {"full_name": full_name or data["full_name"], "description": data["description"],
             "stars": data["stargazers_count"], "is_org": int(data["owner"]["type"] == "Organization"),
             "fork": int(data["fork"]), "archived": int(data["archived"]), "pushed_at": data["pushed_at"]}
 

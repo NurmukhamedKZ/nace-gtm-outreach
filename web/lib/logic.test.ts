@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { authorized, isPublic } from './auth.ts'
-import { AB_SINCE, ago, confusion, gmailUrl, parseClaims, parseDrex, parseFacts, parseList, parseRepo, pct, queueNote, safeUrl, segments, whySkipped } from './logic.ts'
+import { AB_SINCE, ago, confusion, gmailUrl, isBusy, parseClaims, parseDrex, parseFacts, parseList, parseRepo, pct, queueNote, safeUrl, segments, whySkipped } from './logic.ts'
 
 test('segments: highlights claims, handles overlap and missing quotes', () => {
   const claims = [
@@ -130,4 +130,11 @@ test('queueNote: only a long wait with nothing running means the worker is off',
   assert.match(queueNote('queued', '2026-12-08T11:56:00Z', false, now)!, /worker offline: run scripts\/local-cron\.sh/)
   assert.match(queueNote('queued', '2026-12-08T11:00:00Z', true, now)!, /previous/)
   assert.equal(queueNote('done', '2026-12-08T11:00:00Z', false, now), undefined)
+})
+
+test('isBusy: a request left running by a killed worker does not count', () => {
+  const now = new Date('2026-12-08T12:00:00Z')
+  assert.equal(isBusy([{ status: 'running', started_at: '2026-12-08T11:50:00Z' }], now), true)
+  assert.equal(isBusy([{ status: 'running', started_at: '2026-12-08T11:20:00Z' }], now), false)
+  assert.equal(isBusy([{ status: 'queued', started_at: null }], now), false)
 })

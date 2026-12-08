@@ -47,7 +47,7 @@ def test_example_and_doc_paths(path):
 
 
 def stored(kind, ref, snippet):
-    return {"kind": kind, "ref": ref, "snippet": snippet, "repo": "a/b"}
+    return {"kind": kind, "ref": ref, "snippet": snippet, "repo": "a/b", "url": None}
 
 
 @pytest.mark.parametrize("signal,ok", [

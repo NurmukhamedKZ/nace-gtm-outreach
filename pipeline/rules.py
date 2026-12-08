@@ -1,4 +1,5 @@
 """Pure logic: signal matching, filters, score, draft checks."""
+import hashlib
 import json
 import math
 import re
@@ -166,8 +167,15 @@ def scan_weak(cfg, text):
     return None
 
 
+def from_commit(signal):
+    """A contributor signal taken from the person's own commit, not from the repository's files."""
+    return signal["kind"] == "contributor" and "/commit/" in (signal["url"] or "")
+
+
 def still_a_signal(cfg, signal):
     """Would today's rules still record this stored signal? Issues and stars do not rest on a line of code."""
+    if from_commit(signal):
+        return True  # their own work, with or without a rule match: Drex reads the diffs
     path, line = signal_line(signal)
     if path is None:
         return True
@@ -221,6 +229,32 @@ def rank_hits(hits):
     often = Counter(h["product"] for h in hits)
     return sorted(hits, reverse=True,
                   key=lambda h: (WEIGHT[h["strength"]], not MANIFEST.search(h["path"]), often[h["product"]]))
+
+
+# --- one person's commits ---
+
+def own_work(path):
+    """A file of a commit that can say what its author works on."""
+    return not (TEST_FILE.search(path) or ARTIFACT.search(path)) and bool(MANIFEST.search(path)
+                                                                          or not NOT_CODE.search(path))
+
+
+def diff_url(commit_url, path):
+    """The file inside the commit's page; add "R<n>" for line n of the new version."""
+    return f"{commit_url}#diff-{hashlib.sha256(path.encode()).hexdigest()}"
+
+
+def commit_context(commits, budget=6000):
+    """Messages, paths and added lines of the commits, for Drex. Every commit gets an equal share."""
+    parts = []
+    for commit in commits:
+        text = f"commit {commit['date'][:10]}: {commit['message']}\n"
+        text += f"files: {', '.join(f['filename'] for f in commit['files'])[:300]}\n"
+        for f in commit["files"]:
+            added = "\n".join(x for _, x in added_lines(f["patch"]) if x.strip())
+            text += f"--- {f['filename']}\n{added[:700]}\n"
+        parts.append(text[:budget // len(commits) - 1])
+    return "\n".join(parts)
 
 
 # --- code context: where the found thing is really used ---
@@ -435,7 +469,8 @@ def group(signals, pushed_at, now):
     """One person's signals -> best signal, signal_sum, freshness."""
     best = max(signals, key=lambda s: (WEIGHT[s["strength"]], s["updated_at"] or ""))
     # a PR or issue is dated by itself; for code and stars the repo's last push is the activity
-    activity = max((s["updated_at"] if s["kind"] in ("pr", "issue") else pushed_at.get(s["repo"]) or s["updated_at"])
+    activity = max((s["updated_at"] if s["kind"] in ("pr", "issue") or from_commit(s)
+                    else pushed_at.get(s["repo"]) or s["updated_at"])
                    or iso(now - timedelta(days=60)) for s in signals)
     return {"best": best, "signal_sum": round(sum(WEIGHT[s["strength"]] for s in signals), 2),
             "freshness": freshness(activity, now)}
@@ -467,7 +502,7 @@ def check_draft(body, claims, evidence, facts, link, channel_):
     text = re.sub(r"https?://\S+", " ", text)
     # numbers must come from the repository itself, not from Haiku's comments about it
     known = " ".join(map(str, facts.values())) + " " + " ".join(
-        f"{e.get('quote')} {e.get('file')} {e.get('line')}" for e in evidence)
+        f"{e.get('quote')} {e.get('file')} {e.get('line')} {e.get('commit', '')}" for e in evidence)
     # 0.8 is the fallback threshold from the spec and the default template, not a claim about Nace
     unknown = numbers(text) - numbers(known) - {"0.8"}
     problems = []

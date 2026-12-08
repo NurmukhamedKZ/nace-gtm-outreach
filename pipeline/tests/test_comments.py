@@ -41,7 +41,8 @@ def test_a_line_another_letter_cites_is_dropped(tmp_path, status, cited, new, ke
 
 def test_one_line_of_code_one_letter(env, monkeypatch):
     hub = Hub(monkeypatch)
-    run.main(["--repo", "alice/gw"])  # alice and bob, the same line of app/llm.py
+    hub.mine["bob"] = hub.mine["alice"]  # both added the same line of app/llm.py
+    run.main(["--repo", "alice/gw"])
     got = {r["login"]: r for r in rows(env, "SELECT login, status, drex_raw FROM leads")}
     assert sorted(r["status"] for r in got.values()) == ["drafted", "skipped"]
     [skipped] = [r for r in got.values() if r["status"] == "skipped"]

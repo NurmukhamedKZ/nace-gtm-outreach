@@ -136,4 +136,5 @@ No flattery, no "revolutionary", no "I love your work". End with: "P.S. I''m wor
 (2, '*', 'github', 'Default GitHub comment',
 'Write a short technical GitHub comment (max 80 words) for the issue/discussion in EVIDENCE.
 Address the technical problem first. Mention Drex once as one option, with one fact from FACTS. No links, no sales tone.
-Only write it if the thread is actually about this problem.');
+Only write it if the thread is actually about this problem.
+End with: "P.S. I''m working on a GTM project with Nace."');

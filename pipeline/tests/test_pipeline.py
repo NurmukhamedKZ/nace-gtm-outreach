@@ -300,7 +300,7 @@ class Fakes:
         self.association = "CONTRIBUTOR"
         self.accepts = 0.0  # P(the repository takes plug-in engines), asked only about tools
         monkeypatch.setattr(drex, "ask_engines", lambda state: {"noul": self.accepts})
-        self.draft_body = "Hi Alice, saw r = Router(model_list=m): {code} {link}\nP.S. I'm working on a GTM project with Nace."
+        self.draft_body = "Hi Alice, saw r = Router(model_list=m): {code} {link}\nP.S. Not from Nace — just doing a test project for a role there."
         monkeypatch.setattr(github, "get", self.get)
         monkeypatch.setattr(github, "tarball", self.tarball)
         monkeypatch.setattr(drex, "ask", self.drex)

@@ -24,7 +24,7 @@ You get $5 free credits on signup: {link}
 
 Let me know what you think.
 
-P.S. I'm working on a GTM project with Nace."""
+P.S. Not from Nace — just doing a test project for a role there."""
 
 
 def export(conn, n, folder):

@@ -90,16 +90,16 @@ def test_a_github_comment_says_who_is_writing(env, monkeypatch):
     assert run.process_lead(conn, CFG, *item, now) == "drafted"
     [draft] = rows(env, "SELECT channel, body FROM drafts")
     assert draft["channel"] == "github"
-    assert draft["body"] == "`@octocat`, routing is one option.\n\nP.S. I'm working on a GTM project with Nace."
+    assert draft["body"] == "`@octocat`, routing is one option.\n\nP.S. Not from Nace — just doing a test project for a role there."
 
 
 def test_a_disclosure_is_not_repeated(env, monkeypatch):
     hub = Hub(monkeypatch)
-    hub.draft_body = "One option. P.S. I'm working on a GTM project with Nace."
+    hub.draft_body = "One option. P.S. Not from Nace — just doing a test project for a role there."
     template = {"prompt": "Write."}
     evidence = [entry()]
     draft = run.write_draft("m", template, "router", "github", {"name": "n"}, evidence, "http://x/r/t")
-    assert draft["body"].count("GTM project with Nace") == 1
+    assert draft["body"].count("test project for a role there") == 1
 
 
 def test_evidence_ids_never_reach_the_reader():

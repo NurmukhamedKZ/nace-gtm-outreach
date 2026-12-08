@@ -113,7 +113,7 @@ def test_a_tool_gets_one_issue_and_needs_no_email(env, monkeypatch):
     [draft] = rows(env, "SELECT channel, target_url, subject, body, template_id, evidence FROM drafts")
     assert (draft["channel"], draft["target_url"], draft["subject"], draft["template_id"]) == ("github", URL, None, None)
     assert "://" not in draft["body"]
-    assert draft["body"].endswith("P.S. I'm working on a GTM project with Nace.")  # added when the model forgets
+    assert draft["body"].endswith("P.S. Not from Nace — just doing a test project for a role there.")  # added when the model forgets
     assert "accept a PR" in hub.prompt and "maintainers of alice/gw" in hub.prompt
     assert "having tried" not in hub.prompt  # the client wrapper allows "I tried Drex": not in a public issue
     assert "Suggest adding Drex Router as one more" in hub.prompt  # the name, not the internal key

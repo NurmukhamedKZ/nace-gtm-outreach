@@ -41,8 +41,8 @@ or that this is where engines are plugged in: ask whether that is the right plac
 Suggest adding {product} as one more option, say in one sentence what it does (only from FACTS), and ask whether they would accept a PR.
 No PR exists yet: never say or imply that the sender has written, prototyped, tested, used or integrated anything.
 No promotional tone: no superlatives, no comparison with other engines, no benchmarks, prices or free credits.
-End with: "P.S. I'm working on a GTM project with Nace." """
-DISCLOSURE = "GTM project with Nace"
+End with: "P.S. Not from Nace — just doing a test project for a role there." """
+DISCLOSURE = "test project for a role there"
 # what a later pass may change: nobody has acted on the lead yet
 OPEN = ("status IN ('drafted','skipped') AND contacted_at IS NULL AND human_label IS NULL"
         " AND NOT EXISTS (SELECT 1 FROM drafts d WHERE d.lead_id=leads.id AND d.edited=1)")
@@ -510,7 +510,7 @@ def write_draft(model, template, product, channel, person, evidence, link, note=
         prompt += f"\n\nYour previous draft broke these rules: {'; '.join(problems)}. Write it again."
     if body and channel == "github":  # public text: it says who is writing and notifies nobody
         if DISCLOSURE not in body:
-            body += f"\n\nP.S. I'm working on a {DISCLOSURE}."
+            body += f"\n\nP.S. Not from Nace — just doing a {DISCLOSURE}."
         body = re.sub(r"(?<![\w`])@[A-Za-z0-9][\w/-]*", r"`\g<0>`", body)  # a bare @name pings that person
     return {"subject": out.get("subject") if channel == "email" else None, "body": body, "claims": claims}
 

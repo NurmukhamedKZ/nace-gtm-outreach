@@ -143,7 +143,7 @@ export function DraftPane({ lead, draft, claims, mode, suppressed, tab, prev, ne
                 ) : <span className="text-ink-subtle">no email address</span>
               ) : (
                 <>
-                  {draft!.targetUrl && <a className="btn" href={draft!.targetUrl} target="_blank" rel="noreferrer">Open thread</a>}
+                  {draft!.targetUrl && <a className="btn" href={draft!.targetUrl} target="_blank" rel="noreferrer">{draft!.targetUrl.endsWith('/issues/new') ? 'Open new issue' : 'Open thread'}</a>}
                   <button className="btn" onClick={() => navigator.clipboard.writeText(draft!.body).then(() => setCopied(true))}>{copied ? 'Copied' : 'Copy text'}</button>
                 </>
               )}

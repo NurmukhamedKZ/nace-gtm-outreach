@@ -86,6 +86,10 @@ sequenceDiagram
     DB-->>L: 302 на реферальную ссылку Nace
 ```
 
+## Ветка integration
+
+Инструментам-кандидатам Drex вторым вызовом задаёт `accepts_engines` (`drex.ask_engines`), основной запрос из трёх вопросов не меняется. Дальше лид уходит по одной из двух веток. Клиент: письмо или комментарий, как выше. Инструмент с подключаемыми движками (`drex.integration`: `uses_not_provides < 0.5` и `accepts_engines >= 0.5`): `run.propose` ищет строки, где подключаются движки, и пишет черновик нового issue в этот репозиторий, один на репозиторий. Email не нужен, ничего не создаётся на GitHub: в LIVE человек сам открывает `…/issues/new` и вставляет текст. `run.py --integrations` проходит по уже оценённым открытым лидам и переносит только подходящих.
+
 ## Где что в коде
 
 | Шаг | Файл |
@@ -106,8 +110,9 @@ sequenceDiagram
 
 | Шаг | Где | Модель |
 |---|---|---|
-| Выбор продукта и «стоит ли писать» | `pipeline/drex.py` (`CHOICES`, `QUESTIONS`) | Drex |
+| Выбор продукта и «стоит ли писать»; отдельным вызовом «подключаются ли движки» | `pipeline/drex.py` (`CHOICES`, `QUESTIONS`, `ENGINES`) | Drex |
 | Тот же вопрос без ключа Nace | `pipeline/drex.py` | Haiku |
 | Доказательства из кода | `pipeline/run.py`, `extract_evidence` | Haiku |
+| Предложение интеграции (issue) | `pipeline/run.py`, `INTEGRATION_PROMPT` | Haiku |
 | Шаблон письма и комментария | таблица `templates` (начальные тексты в `db/schema.sql`), правится в дашборде | Haiku |
 | Обвязка шаблона: имя продукта, запрет выдумывать, формат claims | `pipeline/run.py`, `write_draft` | Haiku |

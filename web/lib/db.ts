@@ -18,6 +18,12 @@ export async function getMode(): Promise<Mode> {
   return row?.value === 'live' ? 'live' : 'dry-run'
 }
 
+/** Not an offer to a tool to add one more engine (alias l). Same rule as CLIENT in pipeline/metrics.py. */
+export const CLIENT = "json_extract(l.drex_raw,'$.group') IS NOT 'integration'"
+
+/** Inbox queue order: in Drafted the integration leads form their own block below the clients. */
+export const INBOX_ORDER = `(l.status='drafted' AND NOT ${CLIENT}), l.score DESC, l.id`
+
 /** Which leads may be marked sent. A dry-run send never contacted anyone, so it can still be sent live. */
 export const SENDABLE: Record<Mode, string> = {
   'dry-run': "status='approved'",

@@ -297,6 +297,8 @@ class Fakes:
         self.updated = rules.iso(datetime.now(timezone.utc) - timedelta(days=1))
         self.profile_email = profile_email
         self.association = "CONTRIBUTOR"
+        self.accepts = 0.0  # P(the repository takes plug-in engines), asked only about tools
+        monkeypatch.setattr(drex, "ask_engines", lambda state: {"noul": self.accepts})
         self.draft_body = "Hi Alice, saw r = Router(model_list=m): {code} {link}\nP.S. I'm working on a GTM project with Nace."
         monkeypatch.setattr(github, "get", self.get)
         monkeypatch.setattr(github, "tarball", self.tarball)

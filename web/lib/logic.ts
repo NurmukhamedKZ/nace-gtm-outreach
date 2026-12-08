@@ -96,6 +96,7 @@ type Drex = {
   source?: string
   skip_reason?: string
   requested?: boolean
+  group?: string
   answers?: {
     product?: { probabilities?: Record<string, unknown> }
     worth_contacting?: { noul?: unknown }
@@ -112,6 +113,8 @@ export function parseDrex(s: unknown) {
     // a lead from a repository the team picked is kept even when that repository is itself a tool
     contributesToTool: raw.requested === true && typeof uses === 'number' && uses < 0.5,
     usesNotProvides: typeof uses === 'number' ? uses : undefined,
+    // a tool with plug-in engines: the draft is an issue offering one more, not a letter to a client
+    integration: raw.group === 'integration',
     source: raw.source,
     skipReason: raw.skip_reason,
     worth: typeof worth === 'number' ? worth : undefined,

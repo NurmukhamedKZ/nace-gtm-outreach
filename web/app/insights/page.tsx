@@ -1,15 +1,16 @@
 import Link from 'next/link'
-import { all, lastRun } from '@/lib/db'
+import { all, CLIENT, lastRun } from '@/lib/db'
 import { AB_SINCE, ago, confusion, FIT_THRESHOLD, parseJson, pct, UNGATED_THRESHOLD } from '@/lib/logic'
 import { Header } from '../header'
 
 const MANUAL_MIN = 15 // minutes an SDR spends researching and writing to one lead
 const MIN_LABELS = 30 // below this, precision says little
 
-const distinct = (type: string, extra = '') => `(SELECT count(DISTINCT lead_id) FROM events WHERE type='${type}' ${extra})`
+// integration proposals are not client outreach: CLIENT keeps them out of the funnel
+const distinct = (type: string, extra = '') => `(SELECT count(DISTINCT lead_id) FROM events WHERE type='${type}' ${extra} AND lead_id IN (SELECT id FROM leads l WHERE ${CLIENT}))`
 // drafts that a later rescore took out of the queue stay in the table but are not counted
-const HAS_DRAFT = "l.status!='skipped' AND EXISTS (SELECT 1 FROM drafts d WHERE d.lead_id=l.id)"
-const HAS = (type: string) => `EXISTS (SELECT 1 FROM events e WHERE e.lead_id=l.id AND e.type='${type}')`
+const HAS_DRAFT = `l.status!='skipped' AND ${CLIENT} AND EXISTS (SELECT 1 FROM drafts d WHERE d.lead_id=l.id)`
+const HAS = (type: string) => `${CLIENT} AND EXISTS (SELECT 1 FROM events e WHERE e.lead_id=l.id AND e.type='${type}')`
 
 function Bar({ value, max }: { value: number; max: number }) {
   return <span className="block h-2 w-full rounded-sm bg-surface-2"><span className="block h-2 rounded-sm bg-ink-subtle" style={{ width: `${max ? Math.min(100, (value / max) * 100) : 0}%` }} /></span>
@@ -31,16 +32,16 @@ export default async function Insights() {
       (SELECT count(*) FROM signals) signals,
       (SELECT count(*) FROM leads) leads,
       (SELECT count(*) FROM leads WHERE status<>'new') processed,
-      (SELECT count(*) FROM leads WHERE status NOT IN ('new','skipped')) fit,
+      (SELECT count(*) FROM leads l WHERE status NOT IN ('new','skipped') AND ${CLIENT}) fit,
       (SELECT count(*) FROM leads l WHERE ${HAS_DRAFT}) drafted,
       ${distinct('approved')} approved,
       ${distinct('sent')} sent,
       ${distinct('sent', "AND coalesce(json_extract(meta,'$.dry_run'),0)=0")} sent_real,
       ${distinct('click')} click,
       ${distinct('reply')} reply,
-      (SELECT count(*) FROM leads l WHERE l.status!='skipped' AND EXISTS (SELECT 1 FROM drafts d WHERE d.lead_id=l.id AND d.edited=1)) edited`),
-    all<Parameters<typeof confusion>[0][number]>('SELECT status, human_label, product, drex_fit, drex_raw FROM leads WHERE human_label IS NOT NULL'),
-    all<{ reject_reason: string; n: number }>("SELECT coalesce(reject_reason,'other') reject_reason, count(*) n FROM leads WHERE status='rejected' GROUP BY 1 ORDER BY n DESC"),
+      (SELECT count(*) FROM leads l WHERE ${HAS_DRAFT} AND EXISTS (SELECT 1 FROM drafts d WHERE d.lead_id=l.id AND d.edited=1)) edited`),
+    all<Parameters<typeof confusion>[0][number]>(`SELECT status, human_label, product, drex_fit, drex_raw FROM leads l WHERE human_label IS NOT NULL AND ${CLIENT}`),
+    all<{ reject_reason: string; n: number }>(`SELECT coalesce(reject_reason,'other') reject_reason, count(*) n FROM leads l WHERE status='rejected' AND ${CLIENT} GROUP BY 1 ORDER BY n DESC`),
     all<{ cost: number | null; latency: number | null; n: number }>(
       "SELECT sum(cost_usd) cost, sum(latency_ms) latency, count(*) FILTER (WHERE status<>'new') n FROM leads"),
     all<{ product: string; leads: number; skipped: number; drafted: number; approved: number; sent: number; reply: number; score: number | null; cost: number }>(
@@ -55,7 +56,7 @@ export default async function Insights() {
     all<{ model: string; drafted: number; cost: number; approved: number; rejected: number; edited: number }>(
       `SELECT coalesce(d.model,'—') model, count(*) drafted, avg(d.cost_usd) cost, sum(${HAS('approved')}) approved,
          sum(l.status='rejected') rejected, sum(d.edited) edited
-       FROM drafts d JOIN leads l ON l.id=d.lead_id WHERE d.created_at>=? GROUP BY 1 ORDER BY 1`, [AB_SINCE]),
+       FROM drafts d JOIN leads l ON l.id=d.lead_id WHERE d.created_at>=? AND ${CLIENT} GROUP BY 1 ORDER BY 1`, [AB_SINCE]),
     lastRun(),
   ])
 

@@ -15,9 +15,11 @@ MANUAL_MIN = 15  # minutes an SDR spends researching and writing to one lead (sa
 # the draft model A/B starts here; the reason is in the file, which the dashboard reads too
 AB_SINCE = json.loads((rules.ROOT / "web/ab.json").read_text())["since"]
 
+# an issue offering a tool one more engine is not client outreach: out of the funnel (same as web Insights)
+CLIENT = "json_extract(l.drex_raw,'$.group') IS NOT 'integration'"
 # drafts that a later rescore took out of the queue stay in the table but are not counted
-HAS_DRAFT = "l.status!='skipped' AND EXISTS (SELECT 1 FROM drafts d WHERE d.lead_id=l.id)"
-HAS_APPROVAL = "EXISTS (SELECT 1 FROM events e WHERE e.lead_id=l.id AND e.type='approved')"
+HAS_DRAFT = f"l.status!='skipped' AND {CLIENT} AND EXISTS (SELECT 1 FROM drafts d WHERE d.lead_id=l.id)"
+HAS_APPROVAL = f"{CLIENT} AND EXISTS (SELECT 1 FROM events e WHERE e.lead_id=l.id AND e.type='approved')"
 
 
 def collect(conn):
@@ -28,11 +30,12 @@ def collect(conn):
         return conn.execute(sql).fetchone()[0] or 0
 
     def events(kind, extra=""):
-        return one(f"SELECT count(DISTINCT lead_id) FROM events WHERE type='{kind}' {extra}")
+        return one(f"SELECT count(DISTINCT lead_id) FROM events WHERE type='{kind}' {extra}"
+                   f" AND lead_id IN (SELECT id FROM leads l WHERE {CLIENT})")
 
     funnel = [("repos", db.count(conn, "repos")), ("signals", db.count(conn, "signals")),
               ("leads", db.count(conn, "leads")), ("processed", one("SELECT count(*) FROM leads WHERE status<>'new'")),
-              ("fit", one("SELECT count(*) FROM leads WHERE status NOT IN ('new','skipped')")),
+              ("fit", one(f"SELECT count(*) FROM leads l WHERE status NOT IN ('new','skipped') AND {CLIENT}")),
               ("drafted", one(f"SELECT count(*) FROM leads l WHERE {HAS_DRAFT}")),
               *((kind, events(kind)) for kind in ("approved", "sent", "click", "reply"))]
 
@@ -58,10 +61,11 @@ def collect(conn):
         # like the dashboard: a lead marked in dry-run and later sent for real is a real send
         "sent_dry_run": events("sent") - events("sent", "AND coalesce(json_extract(meta,'$.dry_run'),0)=0"),
         "confusion": confusion,
-        "edited": one("SELECT count(*) FROM leads l WHERE l.status!='skipped' AND EXISTS (SELECT 1 FROM drafts d WHERE d.lead_id=l.id AND d.edited=1)"),
+        "edited": one(f"SELECT count(*) FROM leads l WHERE {HAS_DRAFT} AND EXISTS"
+                      " (SELECT 1 FROM drafts d WHERE d.lead_id=l.id AND d.edited=1)"),
         "reasons": [(r["reason"], r["n"]) for r in rows(
-            "SELECT coalesce(reject_reason,'other') reason, count(*) n FROM leads WHERE status='rejected'"
-            " GROUP BY 1 ORDER BY n DESC, 1")],
+            f"SELECT coalesce(reject_reason,'other') reason, count(*) n FROM leads l WHERE status='rejected'"
+            f" AND {CLIENT} GROUP BY 1 ORDER BY n DESC, 1")],
         "cost": one("SELECT sum(cost_usd) FROM leads"),
         "latency_ms": one("SELECT sum(latency_ms) FROM leads"),
         "scorers": [(r["source"], r["n"]) for r in rows(
@@ -70,7 +74,8 @@ def collect(conn):
         "models": rows(  # the A/B of the draft step
             "SELECT coalesce(d.model,'—') model, count(*) drafted, avg(d.cost_usd) cost,"
             f" sum({HAS_APPROVAL}) approved, sum(l.status='rejected') rejected, sum(d.edited) edited"
-            f" FROM drafts d JOIN leads l ON l.id=d.lead_id WHERE d.created_at>='{AB_SINCE}' GROUP BY 1 ORDER BY 1"),
+            f" FROM drafts d JOIN leads l ON l.id=d.lead_id WHERE d.created_at>='{AB_SINCE}' AND {CLIENT}"
+            " GROUP BY 1 ORDER BY 1"),
         "products": rows(
             f"SELECT coalesce(l.product,'—') product, count(*) leads, sum(l.status='skipped') skipped,"
             f" sum({HAS_DRAFT}) drafted, sum({HAS_APPROVAL}) approved, sum(l.cost_usd) cost"

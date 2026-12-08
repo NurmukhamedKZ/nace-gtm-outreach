@@ -67,6 +67,8 @@ class Hub(Fakes):
         if parts[3] == "git":
             return {"tree": [{"path": p, "type": "blob", "size": len(t)} for p, t in self.files[full].items()]}
         name = "/".join(parts[4:])
+        if name not in self.files[full]:
+            raise http_error(404)
         return {"path": name, "html_url": f"https://github.com/{full}/blob/s/{name}",
                 "content": base64.b64encode(self.files[full][name].encode()).decode()}
 

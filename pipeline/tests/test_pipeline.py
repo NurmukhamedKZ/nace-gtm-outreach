@@ -1,4 +1,6 @@
 import base64
+import io
+import tarfile
 import json
 import random
 import sqlite3
@@ -275,6 +277,18 @@ def test_rate_limit_wait():
 
 # --- whole run, twice ---
 
+def tar_of(files):
+    """What GitHub's tarball endpoint returns: one top folder, the commit sha in the pax comment."""
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w:gz", format=tarfile.PAX_FORMAT, pax_headers={"comment": "s"}) as archive:
+        for path, text in files.items():
+            info = tarfile.TarInfo(f"owner-repo-s/{path}")
+            info.size = len(text.encode())
+            archive.addfile(info, io.BytesIO(text.encode()))
+    return out.getvalue()
+
+
+
 class Fakes:
     """GitHub, Drex and OpenRouter with canned answers; counts model calls."""
 
@@ -285,6 +299,7 @@ class Fakes:
         self.association = "CONTRIBUTOR"
         self.draft_body = "Hi Alice, saw r = Router(model_list=m): {code} {link}\nP.S. I'm working on a GTM project with Nace."
         monkeypatch.setattr(github, "get", self.get)
+        monkeypatch.setattr(github, "tarball", self.tarball)
         monkeypatch.setattr(drex, "ask", self.drex)
         monkeypatch.setattr(llm, "chat", self.chat)
         monkeypatch.setenv("OPENROUTER_API_KEY", "test")
@@ -315,6 +330,12 @@ class Fakes:
         if path == "/users/alice/orgs":
             return []
         raise AssertionError(f"unexpected GitHub call {path}")
+
+    def tarball(self, full_name):
+        files = getattr(self, "files", {}).get(full_name)
+        if files is None:
+            raise http_error(404)
+        return tar_of(files)
 
     def drex(self, state):
         self.calls.append("drex")

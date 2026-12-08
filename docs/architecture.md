@@ -29,6 +29,7 @@ flowchart LR
         LEADS["Leads — все лиды, Outbox"]
         INS["Insights — воронка,<br/>precision, цена лида"]
         TPL["Templates — промпты"]
+        REPOS["Repos — Analyze repo"]
         R["/r/[token] — без пароля"]
     end
 
@@ -37,7 +38,8 @@ flowchart LR
     RUN -->|"GET / GraphQL query"| SRC
     RUN --> DREX & HAIKU & WRITER
     RUN <-->|"пишет лидов и черновики,<br/>читает шаблоны и suppression"| DB
-    INBOX & LEADS & INS & TPL <--> DB
+    INBOX & LEADS & INS & TPL & REPOS <--> DB
+    DB -.->|"очередь repo_requests,<br/>опрос каждые 30 с"| CRON
     TEAM(["Growth-команда"]) --> INBOX
     INBOX -->|"LIVE: открыть Gmail / issue<br/>с готовым текстом"| TEAM
     TEAM -->|"отправляет вручную"| DEV(["Разработчик-лид"])

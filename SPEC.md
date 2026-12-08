@@ -33,7 +33,7 @@ scripts/local-cron.sh (раз в 3 ч)
                                 Turso (libSQL)
                                    │
 Vercel: web/ (Next.js App Router)
-  /  (Inbox)  /leads  /insights  /templates   /r/<token> (лог клика + редирект)
+  /  (Inbox)  /repos  /leads  /insights  /templates   /r/<token> (лог клика + редирект)
 ```
 
 Структура репозитория:
@@ -155,11 +155,12 @@ router:
 
 Источник правды — `db/schema.sql`: `cursors`, `pipeline_runs`, `repos`, `people`, `signals`, `leads`, `drafts`, `templates`, `events`, `suppression`, `repo_requests`, `settings`.
 
-## Дашборд (4 экрана)
+## Дашборд (5 экранов)
 
 Тёмный минималистичный интерфейс; на экране только то, что нужно для действия, остальное раскрывается.
 
 - **Inbox:** слева очередь, справа одна карточка: «почему этот лид», черновик с подсветкой утверждений (источник по наведению), кнопки Approve / Edit / Reject и Fit / No fit; сигналы, score и ответ Drex — в «Details». Клавиши `j/k`, `a`, `e`, `r`, `1/0`. В live — «Open in Gmail» / «Open thread», затем «Mark sent».
+- **Repos:** ввод любого публичного репозитория, статус анализа и ссылка на его лидов (PR, issues, топ-30 контрибьюторов с контактами).
 - **Leads:** пять колонок и причина пропуска, остальное по клику на строку. Фильтры по продукту, статусу, каналу.
 - **Insights:** черновики, стоимость черновика, precision, approval rate и воронка; остальное в «Details».
 - **Templates:** CRUD промптов, предпросмотр по кнопке.

@@ -473,6 +473,10 @@ def check_draft(body, claims, evidence, facts, link, channel_):
     problems = []
     if unknown:
         problems.append(f"numbers that are not in FACTS or EVIDENCE: {', '.join(sorted(unknown))}")
+    # "the e2 call": our own numbering of the evidence means nothing to the reader
+    quoted = " ".join(str(e.get("quote")) for e in evidence)
+    if any(re.search(rf"\b{e['id']}\b", text) and e["id"] not in quoted for e in evidence):
+        problems.append("never mention the evidence ids (e1, e2): name the file or quote the line instead")
     if re.search(r"#1(?!\d)", text):
         problems.append('never claim "#1"')
     if channel_ == "email" and (tracking != 1 or code != 1 or foreign):

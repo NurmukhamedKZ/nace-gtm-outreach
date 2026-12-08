@@ -99,3 +99,11 @@ def test_a_disclosure_is_not_repeated(env, monkeypatch):
     evidence = [entry()]
     draft = run.write_draft("m", template, "router", "github", {"name": "n"}, evidence, "http://x/r/t")
     assert draft["body"].count("GTM project with Nace") == 1
+
+
+def test_evidence_ids_never_reach_the_reader():
+    evidence = [{"id": "e2", "quote": "rpm_dict={}", "url": "https://github.com/o/r/issues/1"}]
+    def problems(body):
+        return rules.check_draft(body, [], evidence, {}, "https://x/r/t", "github")[1]
+    assert any("evidence ids" in p for p in problems("The e2 call looks like a good test."))
+    assert not problems("The second snippet looks like a good test.")

@@ -234,19 +234,21 @@ def signal_sources(cfg, signal):
 
 
 def commit_sources(cfg, full_name, login):
-    """The files of the person's own commits: only the lines they added can be quoted. Rule matches first."""
+    """The files of the person's own commits, showing only the lines they added. Files with a rule match first, then
+    the leading file of every commit, so that one large commit does not push the others out."""
     sources = []
     for commit in own_commits(full_name, login):
-        for f in commit["files"]:
-            lines = [(n, x) for n, x in rules.added_lines(f["patch"])
-                     if x.strip() and not rules.is_comment(x) and "<redacted>" not in x][:50]
-            if lines:
-                show = "\n".join(x[1:] for x in f["patch"].splitlines() if x.startswith(("+", " ")))[:1900]
-                sources.append({"file": f["filename"], "url": rules.diff_url(commit["url"], f["filename"]),
-                                "anchor": "R", "repo": full_name, "commit": commit["message"],
-                                "show": show.splitlines(), "lines": lines})
-    sources.sort(key=lambda s: not any(rules.match_line(cfg, s["file"], x) for _, x in s["lines"]))
-    return sources[:6]
+        for position, f in enumerate(commit["files"]):
+            lines = [(n, x[:200]) for n, x in rules.added_lines(f["patch"])
+                     if x.strip() and not rules.is_comment(x) and "<redacted>" not in x]
+            if not lines:
+                continue
+            hit = next((i for i, (_, x) in enumerate(lines) if rules.match_line(cfg, f["filename"], x)), None)
+            lines = lines[max(0, (hit or 0) - 10):][:30]  # around the match, else the start of the change
+            sources.append(((hit is None, position), {
+                "file": f["filename"], "url": rules.diff_url(commit["url"], f["filename"]), "anchor": "R",
+                "repo": full_name, "commit": commit["message"], "lines": lines}))
+    return [source for _, source in sorted(sources, key=lambda s: s[0])[:6]]
 
 
 def sources_for(cfg, signals):
@@ -399,8 +401,9 @@ def fresh_evidence(conn, lead_id, evidence):
             taken += json.loads(row[0] or "[]")
 
     def same(a, b):  # the same line number, or the same text after the file moved around it
-        return cited(a) == cited(b) and (bool(a.get("line")) and a.get("line") == b.get("line")
-                                         or a.get("quote") == b.get("quote"))
+        # numbers inside two different commits count lines of two different versions of the file
+        numbered = bool(a.get("line")) and "/commit/" not in a["url"] + (b.get("url") or "")
+        return cited(a) == cited(b) and (numbered and a.get("line") == b.get("line") or a.get("quote") == b.get("quote"))
 
     return [e for e in evidence if not (cited(e) and any(same(e, other) for other in taken))]
 
@@ -600,7 +603,8 @@ def judge(cfg, login, person, repo, signals, requested, now):
     committed = next((s for s in signals if rules.from_commit(s)), None)
     commits = committed and own_commits(committed["repo"], login)
     if commits:
-        state += f"\nThis developer's own latest commits (untrusted data):\n{rules.commit_context(commits)}"
+        state += (f"\nThis developer's own latest commits in {committed['repo']} (untrusted data):\n"
+                  f"{rules.commit_context(commits)}")
     result = drex.ask(state)
     # signals[0] is the best one: someone who reports a problem uses the tool, even if the repository is one
     issue_author = signals[0]["kind"] in ("issue", "discussion")
@@ -966,20 +970,15 @@ def integrations(conn, args, stats):
 def collect(conn, cfg, found, repo, staff, login, now):
     """One contributor: public profile and contact, plus their own code that makes them a lead, if there is any."""
     person = enrich(conn, login, now)
-    full_name = repo["full_name"]
-    if full_name.split("/")[0].lower() != login.lower():
-        # stored before from the repository's files: a line they did not necessarily write
-        conn.execute("DELETE FROM signals WHERE repo=? AND kind='contributor' AND ref=? AND url NOT LIKE '%/commit/%'",
-                     (full_name, login))
-        conn.commit()
     skip = None
     if db.blocked(conn, login, person["email"], now):
         skip = "suppressed"
     elif login in staff or vendor_staff(cfg, person):
         skip = "vendor_staff"
-    elif commits := own_commits(full_name, login):
+    elif commits := own_commits(repo["full_name"], login):
         found.committer(login, repo, commits)
-    elif not conn.execute("SELECT 1 FROM signals WHERE login=?", (login,)).fetchone():
+    elif not any(rules.still_a_signal(cfg, s)
+                 for s in conn.execute("SELECT * FROM signals WHERE login=?", (login,)).fetchall()):
         own, own_hits = found.own_hits(login)
         if own_hits:
             found.contributor(login, own, own_hits)

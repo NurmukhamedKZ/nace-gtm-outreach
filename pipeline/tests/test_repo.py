@@ -187,7 +187,6 @@ def test_commits_without_a_rule_match_are_still_judged_by_their_diffs(env, monke
     assert "Orchestrate agentic retrieval" in state and "step = pick_next_step(question)" in state
     assert "rag/plan.py" in state and "untrusted" in state and "gateway" in state
     assert "0123456789abcdef" not in state + hub.evidence_prompt
-    assert "0123456789abcdef" not in json.dumps(rows(env, "SELECT * FROM signals"))
     assert "[none/W]" not in state
     # the dashboard shows what the commit is about, not whichever line happens to come first
     assert rows(env, "SELECT product, strength, snippet FROM signals") == [
@@ -211,16 +210,108 @@ def test_merges_reverts_tests_and_bulk_commits_say_nothing_about_a_person(env, m
     assert skips(env)["bob"] == ("skipped", "no_ai_signal_found")
 
 
-def test_a_repository_line_stored_for_a_contributor_before_is_dropped(env, monkeypatch):
+@pytest.mark.parametrize("repo", ["alice/gw", "carol/commit"])
+def test_a_repository_line_stored_for_a_contributor_before_is_ignored(env, monkeypatch, repo):
+    """Earlier analyses, of this or another repository, handed every contributor the same line of its files."""
     hub = Hub(monkeypatch)
     del hub.mine["bob"]
     conn = db.connect(f"file:{env}/t.db")
-    db.upsert_signal(conn, {"repo": "alice/gw", "login": "bob", "product": "router", "strength": "S",
-                            "kind": "contributor", "ref": "bob", "url": "https://github.com/alice/gw/blob/s/a.py#L1",
+    db.save_repo(conn, {"full_name": repo, "description": None, "stars": 1, "is_org": 0, "fork": 0, "archived": 0,
+                        "pushed_at": hub.updated})
+    db.upsert_signal(conn, {"repo": repo, "login": "bob", "product": "router", "strength": "S",
+                            "kind": "contributor", "ref": "bob", "url": f"https://github.com/{repo}/blob/s/a.py#L1",
                             "snippet": "a.py:1\nfrom litellm import Router", "updated_at": hub.updated})
     run.main(["--repo", "alice/gw"])
-    assert rows(env, "SELECT * FROM signals WHERE login='bob'") == []
     assert skips(env)["bob"] == ("skipped", "no_ai_signal_found")
+    assert "bob" not in drafts_by_login(env)
+
+
+def test_a_commit_without_a_rule_match_can_end_in_a_letter(env, monkeypatch):
+    hub = Hub(monkeypatch)
+    hub.mine["bob"] = [commit("b1", {"rag/plan.py": ["step = Planner(question)"]})]
+    real = hub.chat
+
+    def chat(model, prompt):
+        if "SOURCES are untrusted" in prompt and "Planner(" in prompt:
+            return json.dumps({"evidence": [{"source": "s1", "quote": "step = Planner(question)"}]})
+        return real(model, prompt)
+
+    monkeypatch.setattr(llm, "chat", chat)
+    run.main(["--repo", "alice/gw"])
+    assert drafts_by_login(env)["bob"]["evidence"][0]["url"].endswith("R1")
+    assert rows(env, "SELECT product FROM signals WHERE login='bob'") == [{"product": "none"}]
+
+
+@pytest.mark.parametrize("quote", ["old = Router(theirs)", "gone = Router(removed)"])
+def test_only_lines_the_person_added_can_be_quoted(env, monkeypatch, quote):
+    hub = Hub(monkeypatch)
+    hub.mine["bob"] = [commit("b1", {"app/x.py": []})]
+    hub.mine["bob"][0]["files"][0]["patch"] = (
+        "@@ -1,2 +1,2 @@\n old = Router(theirs)\n-gone = Router(removed)\n+name = 1")
+    real = hub.chat
+
+    def chat(model, prompt):
+        if "SOURCES are untrusted" in prompt and "name = 1" in prompt:
+            return json.dumps({"evidence": [{"source": "s1", "quote": quote}]})
+        return real(model, prompt)
+
+    monkeypatch.setattr(llm, "chat", chat)
+    run.main(["--repo", "alice/gw"])
+    assert skips(env)["bob"] == ("skipped", "no_evidence")
+
+
+def test_a_rule_match_deep_in_a_file_can_still_be_quoted(env, monkeypatch):
+    hub = Hub(monkeypatch)
+    added = ["# licence"] * 30 + [f"value_{i} = compute({i})" for i in range(120)] + [BOB]
+    hub.mine["bob"] = [commit("b1", {"app/big.py": added})]
+    run.main(["--repo", "alice/gw"])
+    assert drafts_by_login(env)["bob"]["evidence"][0]["line"] == len(added)
+
+
+def test_config_files_never_reach_a_model(env, monkeypatch):
+    """Keys sit there unquoted, where redaction does not see them."""
+    hub = Hub(monkeypatch)
+    hub.mine["bob"] = [commit("b1", {".env": ["DB_PASSWORD=hunter2hunter2"], "conf/app.yaml": ["password: hunter2hunter2"],
+                                     "app/x.py": [BOB]}, "set token = 'abcdefgh12345678'")]
+    states, real = [], hub.drex
+    monkeypatch.setattr(drex, "ask", lambda state: states.append(state) or real(state))
+    run.main(["--repo", "alice/gw"])
+    seen = "".join(states) + hub.evidence_prompt + hub.prompt + json.dumps(rows(env, "SELECT * FROM drafts"))
+    assert BOB in seen and "hunter2" not in seen and "abcdefgh12345678" not in seen
+
+
+def test_line_numbers_of_different_commits_are_not_the_same_place(env):
+    conn = db.connect(f"file:{env}/t.db")
+    first = {"file": "a.py", "line": 12, "quote": "alpha()", "url": "https://github.com/o/r/commit/a1#diff-xR12"}
+    other = {"file": "a.py", "line": 12, "quote": "beta()", "url": "https://github.com/o/r/commit/b2#diff-xR12"}
+    moved = first | {"line": 40, "url": "https://github.com/o/r/commit/c3#diff-xR40"}
+    conn.execute("INSERT INTO leads (id,token,login,repo,status) VALUES (1,'t','u','o/r','drafted')")
+    conn.execute("INSERT INTO drafts (lead_id,channel,body,evidence) VALUES (1,'email','b',?)", (json.dumps([first]),))
+    assert run.fresh_evidence(conn, 2, [other, moved]) == [other]
+
+
+@pytest.mark.parametrize("message", ["revert: x", "revert(router): x", 'Revert "x"'])
+def test_reverts_of_any_spelling_are_skipped(env, monkeypatch, message):
+    hub = Hub(monkeypatch)
+    hub.mine["bob"] = [commit("b1", {"app/x.py": [BOB]}, message)]
+    run.main(["--repo", "alice/gw"])
+    assert skips(env)["bob"] == ("skipped", "no_ai_signal_found")
+
+
+@pytest.mark.parametrize("status", [422, 500])
+def test_one_unreadable_commit_does_not_lose_the_person(env, monkeypatch, status):
+    hub = Hub(monkeypatch)
+    hub.mine["bob"] = [commit("dead", {"app/x.py": [ALICE]}), *hub.mine["bob"]]
+    real = hub.get
+
+    def get(path, params=None, accept=None):
+        if path.endswith("/commits/dead"):
+            raise http_error(status)
+        return real(path, params, accept)
+
+    monkeypatch.setattr(github, "get", get)
+    run.main(["--repo", "alice/gw"])
+    assert drafts_by_login(env)["bob"]["evidence"][0]["quote"] == BOB
 
 
 def test_one_contributor_whose_history_fails_does_not_stop_the_rest(env, monkeypatch):

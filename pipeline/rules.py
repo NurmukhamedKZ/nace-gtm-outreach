@@ -169,13 +169,16 @@ def scan_weak(cfg, text):
 
 def from_commit(signal):
     """A contributor signal taken from the person's own commit, not from the repository's files."""
-    return signal["kind"] == "contributor" and "/commit/" in (signal["url"] or "")
+    return signal["kind"] == "contributor" and bool(
+        re.match(r"https://github\.com/[^/]+/[^/]+/commit/", signal["url"] or ""))
 
 
 def still_a_signal(cfg, signal):
     """Would today's rules still record this stored signal? Issues and stars do not rest on a line of code."""
     if from_commit(signal):
         return True  # their own work, with or without a rule match: Drex reads the diffs
+    if signal["kind"] == "contributor" and signal["repo"].split("/")[0].lower() != signal["login"].lower():
+        return False  # a line of somebody else's files, not necessarily written by this contributor
     path, line = signal_line(signal)
     if path is None:
         return True
@@ -234,9 +237,9 @@ def rank_hits(hits):
 # --- one person's commits ---
 
 def own_work(path):
-    """A file of a commit that can say what its author works on."""
-    return not (TEST_FILE.search(path) or ARTIFACT.search(path)) and bool(MANIFEST.search(path)
-                                                                          or not NOT_CODE.search(path))
+    """A file of a commit that can say what its author works on. Code and dependency lists only: configuration
+    files hold unquoted keys that redact() does not see."""
+    return not (TEST_FILE.search(path) or ARTIFACT.search(path)) and bool(MANIFEST.search(path) or CODE.search(path))
 
 
 def diff_url(commit_url, path):
@@ -251,7 +254,7 @@ def commit_context(commits, budget=6000):
         text = f"commit {commit['date'][:10]}: {commit['message']}\n"
         text += f"files: {', '.join(f['filename'] for f in commit['files'])[:300]}\n"
         for f in commit["files"]:
-            added = "\n".join(x for _, x in added_lines(f["patch"]) if x.strip())
+            added = "\n".join(x for _, x in added_lines(f["patch"]) if x.strip() and not is_comment(x))
             text += f"--- {f['filename']}\n{added[:700]}\n"
         parts.append(text[:budget // len(commits) - 1])
     return "\n".join(parts)
@@ -499,10 +502,12 @@ def check_draft(body, claims, evidence, facts, link, channel_):
             code += text.count(url)
         text = text.replace(url, " ")
     foreign = "://" in text
+    for e in evidence:  # a commit message may be quoted whole, its numbers back nothing else
+        text = text.replace(e.get("commit") or "\0", " ")
     text = re.sub(r"https?://\S+", " ", text)
     # numbers must come from the repository itself, not from Haiku's comments about it
     known = " ".join(map(str, facts.values())) + " " + " ".join(
-        f"{e.get('quote')} {e.get('file')} {e.get('line')} {e.get('commit', '')}" for e in evidence)
+        f"{e.get('quote')} {e.get('file')} {e.get('line')}" for e in evidence)
     # 0.8 is the fallback threshold from the spec and the default template, not a claim about Nace
     unknown = numbers(text) - numbers(known) - {"0.8"}
     problems = []

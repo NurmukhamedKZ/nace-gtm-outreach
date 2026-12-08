@@ -1,6 +1,7 @@
 """Sources of signals: seed repos, code search, stargazers, and one repository asked for by the user."""
 import base64
 import logging
+import re
 import sys
 from datetime import timedelta
 from functools import lru_cache
@@ -40,20 +41,22 @@ def own_commits(full_name, login):
             raise
         return ()
     own = [c for c in listed
-           if len(c.get("parents") or []) < 2 and not c["commit"]["message"].startswith("Revert")]
+           if len(c.get("parents") or []) < 2 and not re.match(r"revert\b", c["commit"]["message"], re.I)]
     commits = []
     for item in own[:COMMITS]:
         try:
             data = github.get(f"/repos/{full_name}/commits/{item['sha']}")
         except Exception as error:
-            if not github.is_gone(error):  # 422: a diff too large to show
+            status = getattr(getattr(error, "response", None), "status_code", 0)
+            if not (github.is_gone(error) or status >= 500):  # GitHub fails on some very large diffs
                 raise
             continue
         files = data.get("files") or []
         if len(files) > BULK:
             continue
         kept = [{"filename": f["filename"], "status": f.get("status"),
-                 "patch": "\n".join(rules.redact(x[:500]) for x in f["patch"].splitlines())}
+                 # one diff line stays one line, whatever separators it holds
+                 "patch": "\n".join(rules.redact(" ".join(x.splitlines())[:500]) for x in f["patch"].split("\n"))}
                 for f in files if f.get("patch") and rules.own_work(f["filename"])]
         kept = [f for f in kept if any(x.strip() for _, x in rules.added_lines(f["patch"]))]
         if not kept:

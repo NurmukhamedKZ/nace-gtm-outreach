@@ -22,7 +22,7 @@ def conn(tmp_path, request):
         (1, "ann", "router", 0.8, "approved", 1, None, 0.02, 4000),
         (2, "bob", "router", 0.5, "rejected", 0, "bad_tone", 0.02, 2000),
         (3, "cat", "none", 0.9, "skipped", 1, None, 0.001, 300),
-        (4, "dan", "docs", 0.1, "skipped", 0, None, 0.001, 300),
+        (4, "dan", "docs", 0.01, "skipped", 0, None, 0.001, 300),
         (5, "eve", None, None, "new", None, None, 0, 0),
         (6, "fay", "docs", 0.7, "skipped", 1, None, 0.001, 300),  # fit, but unreachable
     ]
@@ -59,7 +59,7 @@ def test_numbers(conn):
     assert m["funnel"] == [("repos", 2), ("signals", 4), ("leads", 6), ("processed", 5), ("fit", 2), ("drafted", 2),
                            ("approved", 1), ("sent", 2), ("click", 1), ("reply", 0)]
     assert m["sent_dry_run"] == 1
-    # fit = product != 'none' and drex_fit >= 0.35: ann, bob, fay
+    # fit = product != 'none' and drex_fit >= the threshold: ann, bob, fay
     assert m["confusion"] == {"tp": 2, "fp": 1, "fn": 1, "tn": 1, "n": 5, "unreachable": 1}
     assert m["edited"] == 1
     assert m["reasons"] == [("bad_tone", 1)]

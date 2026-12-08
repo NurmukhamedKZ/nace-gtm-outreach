@@ -1,0 +1,4 @@
+{
+  "threshold": 0.09,
+  "note": "A lead fits when Drex's product is not 'none' and drex_fit >= threshold. Read by pipeline/rules.py and web/lib/logic.ts."
+}

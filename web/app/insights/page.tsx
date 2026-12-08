@@ -1,6 +1,6 @@
 import Link from 'next/link'
 import { all, lastRun } from '@/lib/db'
-import { AB_SINCE, ago, confusion, parseJson, pct } from '@/lib/logic'
+import { AB_SINCE, ago, confusion, FIT_THRESHOLD, parseJson, pct } from '@/lib/logic'
 import { Header } from '../header'
 
 const MANUAL_MIN = 15 // minutes an SDR spends researching and writing to one lead
@@ -124,7 +124,7 @@ export default async function Insights() {
             </tbody>
           </table>
           <p className="mt-1 text-xs text-ink-subtle">
-            Fit = product is not “none” and drex_fit ≥ 0.35, including {c.unreachable} skipped for reachability.
+            Fit = product is not “none” and drex_fit ≥ {FIT_THRESHOLD}, including {c.unreachable} skipped for reachability.
           </p>
         </div>
         <div>

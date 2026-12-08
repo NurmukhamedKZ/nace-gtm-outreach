@@ -1,6 +1,6 @@
 import Link from 'next/link'
 import { all, FROM_REPO } from '@/lib/db'
-import { CHANNELS, PRODUCTS, safeUrl, STATUSES, whySkipped } from '@/lib/logic'
+import { CHANNELS, parseDrex, PRODUCTS, safeUrl, STATUSES, whySkipped } from '@/lib/logic'
 import { markReplied, suppressLead } from '../actions'
 import { Header } from '../header'
 
@@ -73,7 +73,9 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
                 <span className="font-medium text-ink">{l.login}</span>
                 <span className="block truncate text-xs text-ink-subtle">{[l.email, l.blog, l.twitter && `@${l.twitter}`].filter(Boolean).join(' · ') || 'no public contact'}</span>
               </span>
-              <span className="truncate font-mono text-xs text-ink-muted">{l.repo}</span>
+              <span className="truncate font-mono text-xs text-ink-muted">
+                {l.repo}{parseDrex(l.drex_raw).contributesToTool && <span className="pill ml-2 font-sans">contributes to a tool</span>}
+              </span>
               <span className="text-ink-muted">{l.product ?? '—'}</span>
               <span className="text-ink-muted">
                 {l.status}{!!l.suppressed && <span className="ml-1 text-danger">· suppressed</span>}

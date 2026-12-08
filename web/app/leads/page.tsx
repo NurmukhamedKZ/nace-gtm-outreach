@@ -45,7 +45,7 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
   return (
     <>
     <Header active="/leads" />
-    <main className="min-h-0 flex-1 overflow-auto">
+    <main className="page min-h-0 flex-1 overflow-auto">
     <div className="p-4">
       {/* key: reset the selects when a link changes the filters */}
       <form key={`${product}|${status}|${channel}|${repo}`} className="mb-3 flex items-center gap-2">

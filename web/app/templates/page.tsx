@@ -26,7 +26,7 @@ export default async function Templates({ searchParams }: { searchParams: Promis
   return (
     <>
     <Header active="/templates" />
-    <main className="min-h-0 flex-1 overflow-auto">
+    <main className="page min-h-0 flex-1 overflow-auto">
     <div className="grid grid-cols-[16rem_minmax(0,1fr)] gap-4 p-4">
       <aside>
         <ul>

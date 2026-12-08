@@ -47,7 +47,7 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<Re
   return (
     <>
     <Header active="/" />
-    <main className="grid min-h-0 flex-1 grid-cols-[24rem_minmax(0,1fr)] grid-rows-[minmax(0,1fr)]">
+    <main className="framed grid min-h-0 flex-1 grid-cols-[24rem_minmax(0,1fr)] grid-rows-[minmax(0,1fr)]">
       <aside className="flex min-h-0 flex-col border-r border-hairline bg-surface-1">
         <div className="flex flex-wrap gap-1 border-b border-hairline p-2">
           {[...TABS, ...(TABS.includes(tab) ? [] : [tab])].map((t) => (

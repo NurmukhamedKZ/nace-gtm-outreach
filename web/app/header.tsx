@@ -10,7 +10,7 @@ export async function Header({ active }: { active: (typeof NAV)[number][0] }) {
   const live = mode === 'live'
   return (
     <>
-    <header className="flex items-center gap-4 border-b border-hairline bg-chrome px-4 py-2">
+    <header className="flex items-center gap-4 border-b border-hairline bg-chrome gutter py-3">
       <strong className="font-semibold tracking-tight">Nace outreach</strong>
       <nav className="flex gap-1">
         {NAV.map(([href, label]) => (

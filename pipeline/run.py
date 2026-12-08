@@ -5,6 +5,7 @@
     python pipeline/run.py --queue              analyze the repositories asked for in the dashboard
     python pipeline/run.py --rescore            judge processed leads again after the selection rules changed
     python pipeline/run.py --integrations       move tools with plug-in engines, already scored, into that group
+    python pipeline/run.py --roles              add the contributor rank to the leads waiting in the Inbox
 """
 import argparse
 import base64
@@ -93,6 +94,47 @@ def build_leads(conn, dirty, staff, now, only=None):
         todo.append((group["signal_sum"] * group["freshness"] * reach, login, signals, group, dict(repo)))
     todo.sort(key=lambda t: t[0], reverse=True)
     return [t[1:] for t in todo], set_aside
+
+
+CONTRIBUTORS = {}  # repository -> {login: role}, filled during one run
+
+
+def role_of(login, full_name):
+    """{"rank", "commits"} among the repository's human contributors, or None: not listed, not available, or the
+    owner (the dashboard sees that from the names)."""
+    if login.lower() == full_name.split("/")[0].lower():
+        return None
+    if full_name not in CONTRIBUTORS:
+        try:  # ponytail: the first 100 only, further down the list nobody gets a role
+            listed = github.get(f"/repos/{full_name}/contributors", {"per_page": 100})
+            humans = [u for u in listed if u.get("login") and not rules.is_bot(u["login"], u.get("type"))]
+        except Exception as error:  # gone, too large, a bad moment: the role is a label, never fail a lead for it
+            log.info("no contributor list: %s", rules.describe(error))
+            return None  # not cached: the next lead of this repository asks again
+        CONTRIBUTORS[full_name] = {u["login"].lower(): {"rank": rank, "commits": u.get("contributions")}
+                                   for rank, u in enumerate(humans, 1)}
+    return CONTRIBUTORS[full_name].get(login.lower())
+
+
+def keep_role(drex_raw, result):
+    """A new judgement replaces drex_raw: carry the role over."""
+    role = json.loads(drex_raw or "{}").get("role")
+    return result | ({"role": role} if role else {})
+
+
+def roles(conn):
+    """Add drex_raw.role to the leads in the Inbox queues. No models, nothing else changes."""
+    leads = conn.execute("SELECT id, login, repo FROM leads WHERE status IN ('drafted','approved')"
+                         " AND json_extract(drex_raw,'$.role') IS NULL").fetchall()
+    added = 0
+    for lead in leads:
+        role = role_of(lead["login"], lead["repo"])
+        if role:
+            conn.execute("UPDATE leads SET drex_raw=json_set(coalesce(drex_raw,'{}'),'$.role',json(?)) WHERE id=?",
+                         (json.dumps(role), lead["id"]))
+            conn.commit()
+            added += 1
+    log.info("roles added to %s of %s leads", added, len(leads))
 
 
 def enrich(conn, login, now):
@@ -491,6 +533,9 @@ def process_lead(conn, cfg, login, signals, group, repo, now):
         return finish("skipped", "suppressed")
 
     result, drex_fit, passed = judge(cfg, login, person, repo, signals, db.requested(conn, login), now)
+    role = role_of(login, repo["full_name"])
+    if role:
+        result["role"] = role
     if drex_fit is None:
         return finish("skipped")
     product = result["answers"]["product"]["choice"]
@@ -662,6 +707,7 @@ def rescore(conn, args, stats):
                 continue  # it has no draft, leave it as it is
             if drex_fit is None:  # rejected without asking Drex: keep what it said before
                 result = json.loads(lead["drex_raw"] or "{}") | result
+            result = keep_role(lead["drex_raw"], result)
             update = {"status": "drafted" if passed else "skipped", "drex_raw": json.dumps(result),
                       "updated_at": rules.iso(now)}
             if drex_fit is not None:
@@ -727,7 +773,7 @@ def integrations(conn, args, stats):
             if reason and reason != "duplicate_repo":
                 log.info("lead %s: integrator, but %s", lead["id"], reason)
                 continue
-            result["group"] = "integration"
+            result = keep_role(lead["drex_raw"], result) | {"group": "integration"}
             if reason:
                 result["skip_reason"] = reason
             score, breakdown = score_of(rules.group(signals, pushed, now), drex_fit, person, repo)
@@ -881,6 +927,7 @@ def main(argv=None):
     target.add_argument("--queue", action="store_true", help="analyze the repositories queued in the dashboard")
     target.add_argument("--rescore", action="store_true", help="judge processed leads again")
     target.add_argument("--integrations", action="store_true", help="move scored tools into the integration group")
+    target.add_argument("--roles", action="store_true", help="add contributor ranks to the queued leads")
     parser.add_argument("--max-queries", type=int, default=20, help="code search queries per run")
     parser.add_argument("--only", choices=["seed", "code", "stars"])
     parser.add_argument("--no-llm", action="store_true", help="no model calls, leads stay 'new'")
@@ -889,7 +936,10 @@ def main(argv=None):
     args.limit = args.limit if args.limit is not None else 10 if args.repo or args.queue else 30
 
     conn = db.connect()
-    if args.rescore:
+    CONTRIBUTORS.clear()
+    if args.roles:
+        roles(conn)  # no models: not a pipeline run
+    elif args.rescore:
         record(conn, args, "rescore", lambda stats: rescore(conn, args, stats))
     elif args.integrations:
         record(conn, args, "integrations", lambda stats: integrations(conn, args, stats))

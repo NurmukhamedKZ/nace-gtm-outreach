@@ -341,3 +341,68 @@ def test_a_lead_taken_by_another_run_is_left_alone(env, monkeypatch):
     monkeypatch.setattr(run, "build_leads", build_then_lose)
     run.main(["--repo", "alice/gw"])
     assert hub.calls == []
+
+
+# --- the lead's role in the repository ---
+
+def contributors(*people):
+    return [{"login": login, "type": "User", "contributions": n} for login, n in people]
+
+
+def test_role_is_the_place_among_human_contributors(monkeypatch):
+    calls = []
+    listed = contributors(("ann", 90), ("dependabot[bot]", 80), ("bob", 70), ("cat", 5), ("dan", 1))
+    monkeypatch.setattr(github, "get", lambda path, params=None: calls.append(path) or listed)
+    run.CONTRIBUTORS.clear()
+    assert run.role_of("Ann", "o/r") == {"rank": 1, "commits": 90}
+    assert run.role_of("dan", "o/r") == {"rank": 4, "commits": 1}  # the bot takes no place
+    assert run.role_of("eve", "o/r") is None
+    assert run.role_of("o", "o/r") is None  # the owner is known from the name
+    assert calls == ["/repos/o/r/contributors"]  # one request per repository
+
+
+def test_an_unavailable_contributor_list_costs_nothing(monkeypatch):
+    def broken(path, params=None):
+        raise ValueError("204 or a repository too large")
+
+    monkeypatch.setattr(github, "get", broken)
+    run.CONTRIBUTORS.clear()
+    assert run.role_of("ann", "o/r") is None
+    monkeypatch.setattr(github, "get", lambda path, params=None: contributors(("ann", 9)))
+    assert run.role_of("ann", "o/r")  # a passing error is not remembered
+
+
+def lead_with(conn, login, status, raw, repo="alice/gw"):
+    conn.execute("INSERT INTO leads (token,login,repo,status,product,drex_fit,drex_raw,updated_at) VALUES"
+                 " (?,?,?,?,'router',0.7,?,'then')", (login, login, repo, status, raw))
+    conn.commit()
+
+
+def test_roles_backfill_adds_one_key_to_the_queued_leads(env, monkeypatch):
+    monkeypatch.setattr(github, "get", lambda path, params=None: contributors(("ann", 9), ("bob", 8), ("cat", 7)))
+    conn = db.connect(f"file:{env}/t.db")
+    raw = json.dumps({"source": "drex", "group": "integration"})
+    for login, status in (("ann", "drafted"), ("bob", "approved"), ("cat", "skipped"), ("eve", "drafted"),
+                          ("alice", "drafted")):
+        lead_with(conn, login, status, raw)
+    lead_with(conn, "dan", "drafted", None, repo="o/r")
+    monkeypatch.setattr(github, "get", lambda path, params=None: contributors(("ann", 9), ("bob", 8), ("cat", 7))
+                        if "alice" in path else contributors(("dan", 1)))
+    run.main(["--roles"])
+    got = {r["login"]: r for r in rows(env, "SELECT login, status, drex_raw, updated_at FROM leads")}
+    assert json.loads(got["ann"]["drex_raw"]) == json.loads(raw) | {"role": {"rank": 1, "commits": 9}}
+    assert json.loads(got["bob"]["drex_raw"])["role"] == {"rank": 2, "commits": 8}
+    assert [got[x]["drex_raw"] for x in ("cat", "eve", "alice")] == [raw] * 3
+    assert json.loads(got["dan"]["drex_raw"]) == {"role": {"rank": 1, "commits": 1}}
+    assert {r["updated_at"] for r in got.values()} == {"then"}
+    assert rows(env, "SELECT * FROM pipeline_runs") == []
+
+
+def test_the_role_is_written_when_a_lead_is_processed_and_survives_a_rescore(env, monkeypatch):
+    Hub(monkeypatch)
+    run.main(["--repo", "alice/gw"])
+    role = {"rank": 2, "commits": None}  # alice, then bob: the robot takes no place
+    assert json.loads(rows(env, "SELECT drex_raw FROM leads WHERE login='bob'")[0]["drex_raw"])["role"] == role
+    monkeypatch.setenv("NACE_API_KEY", "test")
+    run.main(["--rescore"])  # judges bob again and replaces drex_raw
+    assert json.loads(rows(env, "SELECT drex_raw FROM leads WHERE login='bob'")[0]["drex_raw"])["role"] == role

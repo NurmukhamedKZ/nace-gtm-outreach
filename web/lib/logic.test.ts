@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { authorized, isPublic } from './auth.ts'
-import { AB_SINCE, FIT_THRESHOLD, UNGATED_THRESHOLD, threshold, ago, confusion, gmailUrl, isBusy, parseClaims, parseDrex, parseFacts, parseList, parseRepo, pct, queueNote, safeUrl, segments, whySkipped } from './logic.ts'
+import { AB_SINCE, FIT_THRESHOLD, UNGATED_THRESHOLD, threshold, ago, confusion, gmailUrl, isBusy, parseClaims, parseDrex, parseFacts, parseList, parseRepo, pct, queueNote, roleLabel, safeUrl, segments, sourceLabel, whySkipped } from './logic.ts'
 
 test('segments: highlights claims, handles overlap and missing quotes', () => {
   const claims = [
@@ -155,4 +155,30 @@ test('threshold: the lower bar is only for gated scores', () => {
   assert.equal(threshold(gated), FIT_THRESHOLD)
   for (const raw of [null, '{}', gated.replace('{"answers"', '{"requested":true,"answers"')])
     assert.equal(threshold(raw), UNGATED_THRESHOLD)
+})
+
+test('sourceLabel: where the lead came from', () => {
+  const label = (kind: string, ref: string) => sourceLabel(JSON.stringify({ kind, ref, url: 'https://github.com/o/r/x' }))
+  assert.deepEqual(label('pr', '#123'), { text: 'PR #123', url: 'https://github.com/o/r/x' })
+  assert.equal(label('issue', '#45')?.text, 'Issue #45')
+  assert.equal(label('dependency', 'a/b/requirements.txt')?.text, 'Dependency requirements.txt')
+  assert.equal(label('code', 'src/app.py')?.text, 'Code app.py')
+  assert.equal(label('contributor', 'bob')?.text, 'Contributor')
+  assert.equal(label('stargazer', 'o/r')?.text, 'Stargazer')
+  assert.equal(sourceLabel('{"kind":"pr","ref":"#1","url":"javascript:alert(1)"}')?.url, undefined)
+  for (const junk of [null, '', '{}', 'x']) assert.equal(sourceLabel(junk), undefined)
+  assert.equal(sourceLabel('{"kind":"pr","ref":"#7","repo":"other/x"}')?.text, 'PR #7 in other/x')
+  // the role already says "contributor": not twice
+  assert.equal(sourceLabel('{"kind":"contributor","ref":"bob"}', 'top contributor'), undefined)
+  assert.equal(sourceLabel('{"kind":"pr","ref":"#7"}', 'top contributor')?.text, 'PR #7')
+})
+
+test('roleLabel: owner from the names, the rest from drex_raw.role, never "maintainer"', () => {
+  const raw = (rank: number, commits: number | null) => JSON.stringify({ role: { rank, commits } })
+  assert.equal(roleLabel('Acme', 'acme/app', null), 'owner')
+  assert.equal(roleLabel('bob', 'acme/app', raw(3, 40)), 'top contributor')
+  assert.equal(roleLabel('bob', 'acme/app', raw(4, 12)), 'contributor · 12 commits')
+  assert.equal(roleLabel('bob', 'acme/app', raw(9, 1)), 'contributor · 1 commit')
+  assert.equal(roleLabel('bob', 'acme/app', raw(9, null)), 'contributor')
+  for (const junk of [null, '{}', 'x', '{"role":{}}']) assert.equal(roleLabel('bob', 'acme/app', junk), undefined)
 })

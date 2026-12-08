@@ -8,9 +8,11 @@
 
 | Часть задания | Что это | Где | Состояние на 2026-12-08 |
 |---|---|---|---|
-| Part 1 | GitHub → outreach engine: находит разработчиков под продукты Nace, пишет черновики, дашборд с ревью. Только dry-run | `pipeline/`, `web/`, `db/` | построено и в проде; идёт доработка качества отбора (`tickets/T6-lead-quality.md`) |
-| Part 2 | 50 growth-идей, на русском, факты проверены | `deliverables/part2-growth-hacks.md` | готово (`deliverables/part2/` — сырые черновики, не цитировать) |
-| Part 3 | Топ-3 идеи и 7-дневный план для сильнейшей | `deliverables/` | не написано; рекомендованы №32, №33, №39, пользователь ещё не подтвердил |
+| Part 1 | GitHub → outreach engine: находит разработчиков под продукты Nace, пишет черновики, дашборд с ревью, анализ любого репозитория. Только dry-run | `pipeline/`, `web/`, `db/` | готово и в проде; замеры качества отбора — `docs/eval.md` |
+| Part 2 | 52 growth-идеи, на русском, факты проверены | `deliverables/part2-growth-hacks.md` | готово (`deliverables/part2/` — сырые черновики, не цитировать) |
+| Part 3 | Топ-3 (№3 `drex-replay`, №32 `drex-compare`, №39+№15 каталоги) и 7-дневный план | `deliverables/part3-execution-plan.md` | готово |
+
+Материалы защиты (не в git): `private/qa.md` — шпаргалка и чек-лист, `private/submission.html` — страница сдачи, опубликована как артефакт https://claude.ai/artifact/Fof1AWAQ7a5sGDKXhjSQ74.
 
 Nace AI делает decision-модели **Drex** (на вход варианты, на выход вероятности), Drex Router, Document Intelligence и др. Главный конкурент — Jev (TypeSafe), API совместимы.
 

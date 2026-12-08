@@ -116,7 +116,7 @@ def test_a_tool_gets_one_issue_and_needs_no_email(env, monkeypatch):
     assert draft["body"].endswith("P.S. I'm working on a GTM project with Nace.")  # added when the model forgets
     assert "accept a PR" in hub.prompt and "maintainers of alice/gw" in hub.prompt
     assert "having tried" not in hub.prompt  # the client wrapper allows "I tried Drex": not in a public issue
-    assert "Suggest adding Drex Router there" in hub.prompt  # the name, not the internal key
+    assert "Suggest adding Drex Router as one more" in hub.prompt  # the name, not the internal key
     assert json.loads(draft["evidence"])[0]["file"].endswith(".py")
 
 
@@ -182,6 +182,19 @@ def test_the_backfill_moves_only_integrators_and_rescore_leaves_them_alone(env, 
     run.main(["--rescore"])
     assert "best" not in asked and snapshot()["best"] == got["best"]
     assert "group" not in snapshot()["plain"]["drex_raw"]  # rescore never creates integrators
+
+
+@pytest.mark.parametrize("product,fact", [("drex", "confidence"), ("router", "product_router"),
+                                          ("docs", "product_docs"), ("search", "product_search"),
+                                          ("browser", "product_browser"), ("finance", "product_finance")])
+def test_the_writer_gets_the_facts_of_its_own_product_only(env, monkeypatch, product, fact):
+    """With all of them the Drex issues described Drex Router."""
+    hub = Hub(monkeypatch)
+    conn, now = setup(env, hub, ["bob"])
+    [item], _ = run.build_leads(conn, set(), set(), now)
+    assert run.propose(conn, CFG, product, item[1], "alice/gw", now)[0]
+    facts = hub.prompt.split("\n\nFACTS:\n")[1].split("\n\nReply")[0]
+    assert [line.split(":")[0] for line in facts.splitlines()] == [fact]
 
 
 def test_the_issue_notifies_nobody(env, monkeypatch):

@@ -31,10 +31,10 @@ log = logging.getLogger("run")
 PRODUCT_NAMES = {"drex": "Drex", "router": "Drex Router", "browser": "Drex for browser agents",
                  "docs": "Nace Document Intelligence", "search": "Drex Search", "finance": "Drex Max Finance"}
 # not a row in `templates`: it is the only message of its kind and its limits must not be edited away
-INTEGRATION_PROMPT = """Write a short GitHub issue to the maintainers of an open-source tool that lets its users pick engines.
-Rules: max 120 words, plain English text. Name the file or dependency from EVIDENCE where engines, providers or backends are plugged in.
-Suggest adding {product} there as one more option, say in one sentence what it does (only from FACTS), and ask whether they would accept a PR.
-Describe only {product}: never borrow what FACTS say about another Nace product.
+INTEGRATION_PROMPT = """Write a short GitHub issue to the maintainers of an open-source project that works with several engines.
+Rules: max 120 words, plain English text. Say which file or dependency from EVIDENCE you saw. Do not state how the project works
+or that this is where engines are plugged in: ask whether that is the right place.
+Suggest adding {product} as one more option, say in one sentence what it does (only from FACTS), and ask whether they would accept a PR.
 No PR exists yet: never say or imply that the sender has written, prototyped, tested, used or integrated anything.
 No promotional tone: no superlatives, no comparison with other engines, no benchmarks, prices or free credits.
 End with: "P.S. I'm working on a GTM project with Nace." """
@@ -244,8 +244,10 @@ def draft_model():
     return random.choice(models or [llm.SONNET, llm.HAIKU])
 
 
-def write_draft(model, template, product, channel, person, evidence, link, note="", tried=True):
+def write_draft(model, template, product, channel, person, evidence, link, note="", tried=True, only=None):
     facts = yaml.safe_load((rules.ROOT / "pipeline/facts.yaml").read_text())
+    if only:
+        facts = {only: facts[only]}
     prompt = (template["prompt"].replace("{product}", product).replace("{link}", link)  # same as the web preview
               + f'\n\n"{product}" above is an internal key: in the message call the product "{PRODUCT_NAMES[product]}".'
               + "\nInvent nothing about the sender: no integrations or results. "
@@ -304,7 +306,9 @@ def propose(conn, cfg, product, signals, full_name, now):
     # the link is not offered to the model, it is only what check_draft looks for
     link = os.environ.get("PUBLIC_BASE_URL", "http://localhost:3000")
     draft = write_draft(model, {"prompt": INTEGRATION_PROMPT.replace("{product}", PRODUCT_NAMES[product])}, product,
-                        "github", {"name": f"the maintainers of {full_name}"}, evidence, link, tried=False)
+                        "github", {"name": f"the maintainers of {full_name}"}, evidence, link, tried=False,
+                        # with every fact at hand the writer described Drex with what is said about Drex Router
+                        only="confidence" if product == "drex" else f"product_{product}")
     if not draft["body"] or re.search(r"://|\bwww\.|\]\(", draft["body"]):
         return None, "comment_not_relevant"
     if DISCLOSURE not in draft["body"]:

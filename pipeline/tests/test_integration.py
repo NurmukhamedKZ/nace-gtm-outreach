@@ -195,6 +195,7 @@ def test_the_writer_gets_the_facts_of_its_own_product_only(env, monkeypatch, pro
     assert run.propose(conn, CFG, product, item[1], "alice/gw", now)[0]
     facts = hub.prompt.split("\n\nFACTS:\n")[1].split("\n\nReply")[0]
     assert [line.split(":")[0] for line in facts.splitlines()] == [fact]
+    assert "not the Drex" not in facts  # a note for the writer that ended up in an issue
 
 
 def test_the_issue_notifies_nobody(env, monkeypatch):

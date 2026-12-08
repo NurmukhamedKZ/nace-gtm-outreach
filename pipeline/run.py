@@ -327,7 +327,7 @@ def draft_model():
 def write_draft(model, template, product, channel, person, evidence, link, note="", tried=True, only=None):
     facts = yaml.safe_load((rules.ROOT / "pipeline/facts.yaml").read_text())
     if only:
-        facts = {only: facts[only]}
+        facts = {only: facts[only].split("; it is not ")[0]}  # a note to the writer, it came out in the text
     prompt = (template["prompt"].replace("{product}", product).replace("{link}", link)  # same as the web preview
               + f'\n\n"{product}" above is an internal key: in the message call the product "{PRODUCT_NAMES[product]}".'
               + "\nInvent nothing about the sender: no integrations or results. "

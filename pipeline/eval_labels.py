@@ -14,7 +14,7 @@ import llm
 import rules
 import run
 
-OLD_THRESHOLD = 0.35  # the rule the stored decisions were made with
+OLD_THRESHOLD = rules.UNGATED_THRESHOLD  # the rule the stored decisions were made with
 
 
 def line(name, picked, labels):

@@ -11,7 +11,8 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
-FIT_THRESHOLD = json.loads((ROOT / "web/fit.json").read_text())["threshold"]  # the dashboard reads the same file
+_FIT = json.loads((ROOT / "web/fit.json").read_text())  # the dashboard reads the same file
+FIT_THRESHOLD, UNGATED_THRESHOLD = _FIT["threshold"], _FIT["ungated_threshold"]
 WEIGHT = {"S": 1.0, "M": 0.6, "W": 0.3}
 FREE_MAIL = {"gmail", "googlemail", "outlook", "yahoo", "hotmail", "live", "icloud", "me", "proton",
              "protonmail", "qq", "163", "126", "foxmail"}
@@ -20,13 +21,16 @@ NOT_CODE = re.compile(r"(\.(md|mdx|rst|txt|lock|svg|snap|sql|reference|csv|tsv)|
 
 
 # generated, copied, sample or experimental files: a dependency listed there is not what the project runs
-ARTIFACT = re.compile(r"(^|/)(reports|benchmarks|fixtures|testdata|vendor|node_modules|examples?|samples?|cookbooks?"
-                      r"|experiments?|demos?|docs?)/", re.I)
+ARTIFACT = re.compile(r"(^|/)(reports|benchmarks|fixtures|testdata|vendor|node_modules|(?<!com/)examples?|samples?"
+                      r"|cookbooks?|experiments?|demos?)/|^docs?/", re.I)  # deeper "docs/" is often document code
 # "name: Type" with an optional default, or the head of a class or interface
+_TYPE = r"""(?:"[A-Z]\w*"|[A-Za-z_][\w.]*)(?:\[[^=]*\])?"""
 DECLARATION = re.compile(
     r"""^\s*(?:(?:(?:self\.|public |private |readonly )*\w+\??\s*:\s*"""
-    r"""(?:"?[A-Z]\w*|(?:str|int|float|bool|bytes|dict|list|set|tuple|object)\b|[a-z_]\w*\.[A-Z]\w*)"""
-    r"""[\w\[\]"'., |?]*(?:=(?P<default>.*?))?[,;]?\s*$)|class\s+\w+|(?:export\s+)?(?:interface|type)\s+\w+)""")
+    r"""(?="?[A-Z]|(?:str|int|float|bool|bytes|dict|list|set|tuple|object)\b|[a-z_]\w*\.[A-Z])"""
+    + _TYPE + r"(?:\s*\|\s*" + _TYPE + r")*(?:\s*=(?P<default>.*?))?[,;{]?\s*$)"
+    r"|class\s+\w+|(?:export\s+)?(?:interface|type)\s+\w+)")
+EMPTY_DEFAULT = re.compile(r"""\s*(?:None|null|True|False|\d+|\[\]|\{\}|""|''|(?:\w+\.)?[Ff]ield\([^"']*\))?\s*""")
 TEST_FILE = re.compile(r"(^|/)(tests?|__tests__|spec)/|(^|/)test_|_test\.\w+$|\.(test|spec)\.\w+$")
 CODE = re.compile(r"\.(py|ts|tsx|js|jsx|mjs|go|rs|java|kt|rb|php|cs)$")
 AI_PATH = re.compile(r"llm|agent|model|rout|rag|retriev|classif|prompt|chat|extract|ocr|browser|judge|eval|openai|anthropic", re.I)
@@ -72,10 +76,10 @@ def is_comment(line):
 
 
 def is_declaration(line):
-    """Declaring a field or type tells what may be stored, not what the code does. A default that names
-    something (model: str = "gpt-4o") does count."""
+    """Declaring a field or type tells what may be stored, not what the code does. A call or a named value as the
+    default (model: str = "gpt-4o", router: Router = Router(...)) does count."""
     match = DECLARATION.match(re.split(r"\s+(?:#|//)", line)[0])
-    return bool(match) and not re.search(r"""["'][^"']+["']""", match["default"] or "")
+    return bool(match) and bool(EMPTY_DEFAULT.fullmatch(match["default"] or ""))
 
 
 def dep_match(package, line):
@@ -288,9 +292,12 @@ def tool_vendor(cfg, login, company_, email):
     login = login.lower()
     if any(login.startswith(t) if t.endswith("-") else login.endswith(t) for t in cfg["vendor_login_tags"]):
         return True
-    name = re.sub(r"[^a-z0-9]", "", (company_ or "").lower())
+    name = (company_ or "").lower().lstrip("@ ")
     domain = (email or "").partition("@")[2].lower().split(".")[:-1]  # "googlemail" is not "google"
-    return any(name.startswith(vendor) or vendor in domain for vendor in cfg["vendors"])
+    badge = r"\b(mvp|expert|student|ambassador|alumni|alumnus|ex)\b"  # "Google Developer Expert" works elsewhere
+    if re.search(badge, name) or "alumni" in domain:
+        return False
+    return any(re.match(rf"{re.escape(vendor)}(?![a-z])", name) or vendor in domain for vendor in cfg["vendors"])
 
 
 def company(profile_company, email, org):
@@ -305,6 +312,13 @@ def company(profile_company, email, org):
 def freshness(stamp, now):
     age = age_days(stamp, now)
     return 1.0 if age <= 7 else max(0.3, 1.0 - 0.7 * (age - 7) / 53)
+
+
+def threshold(drex_raw):
+    """The bar for drex_fit. Three factors multiplied give much smaller numbers than the two used for a requested
+    repository or by scores stored before the gate existed. Same rule as web/lib/logic.ts."""
+    gated = "uses_not_provides" in (drex_raw.get("answers") or {}) and not drex_raw.get("requested")
+    return FIT_THRESHOLD if gated else UNGATED_THRESHOLD
 
 
 def reach(stars, followers, is_org):

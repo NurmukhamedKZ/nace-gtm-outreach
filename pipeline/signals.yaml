@@ -20,7 +20,7 @@ exclude_owners: [nace-ai, naceai, typesafe-ai, Not-Diamond, withmartian, OpenRou
                  LintenAI]
 
 # People who work for a tool vendor are not buyers: matched on the GitHub company, email domain and login tag.
-vendors: [berriai, microsoft, google, amazon, ibm, databricks, sambanova, nearai]
+vendors: [berriai, berri ai, microsoft, google, amazon, ibm, databricks, sambanova, nearai, near ai]
 vendor_login_tags: [snova-, -berri]
 
 products:

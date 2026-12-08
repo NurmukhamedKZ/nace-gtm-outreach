@@ -22,7 +22,7 @@ def conn(tmp_path, request):
         (1, "ann", "router", 0.8, "approved", 1, None, 0.02, 4000),
         (2, "bob", "router", 0.5, "rejected", 0, "bad_tone", 0.02, 2000),
         (3, "cat", "none", 0.9, "skipped", 1, None, 0.001, 300),
-        (4, "dan", "docs", 0.01, "skipped", 0, None, 0.001, 300),
+        (4, "dan", "docs", 0.1, "skipped", 0, None, 0.001, 300),
         (5, "eve", None, None, "new", None, None, 0, 0),
         (6, "fay", "docs", 0.7, "skipped", 1, None, 0.001, 300),  # fit, but unreachable
     ]

@@ -206,10 +206,12 @@ class Discover:
         # code search is fuzzy, so check that the pattern is really there
         lines = [line for m in item.get("text_matches", []) for line in m["fragment"].splitlines()]
         pattern, level = query["pattern"], query["level"]
-        if level == "S":
-            snippet = next((line for line in lines if rules.dep_match(pattern, line)), None)
+        if level == "S":  # match_line also rejects prose keys and declarations, so a later real line can win
+            snippet = next((line for line in lines
+                            if rules.dep_match(pattern, line) and rules.match_line(self.cfg, path, line)), None)
         elif level == "M":
-            snippet = next((line for line in lines if not rules.is_comment(line) and rules.find(pattern, line)), None)
+            snippet = next((line for line in lines
+                            if rules.find(pattern, line) and rules.match_line(self.cfg, path, line)), None)
         else:
             snippet = path if rules.path_match(pattern, path) else None
         if snippet is None:

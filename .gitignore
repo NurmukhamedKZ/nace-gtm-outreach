@@ -14,3 +14,4 @@ blind_*.csv
 .env*
 *.log
 labeling/
+private/

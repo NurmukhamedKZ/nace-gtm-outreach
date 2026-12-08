@@ -17,7 +17,8 @@ type Props = {
   next: number | null
 }
 
-const COLOR = { evidence: 'bg-evidence text-evidence-ink', fact: 'bg-fact text-fact-ink' }
+// underline style differs too: color is not the only thing that tells them apart
+const COLOR = { evidence: 'bg-evidence text-evidence-ink underline decoration-solid underline-offset-4', fact: 'bg-fact text-fact-ink underline decoration-dotted underline-offset-4' }
 
 export function DraftPane({ lead, draft, claims, mode, suppressed, tab, prev, next }: Props) {
   const router = useRouter()
@@ -104,14 +105,14 @@ export function DraftPane({ lead, draft, claims, mode, suppressed, tab, prev, ne
         </form>
       ) : (
         <article className="wrap-anywhere">
-          {draft.channel === 'email' && <h1 className="mb-3 text-base">{draft.subject}</h1>}
+          {draft.channel === 'email' && <h1 className="mb-3 text-2xl leading-tight">{draft.subject}</h1>}
           <div className="text-[14px] leading-6 whitespace-pre-wrap text-ink-muted">
             {segs.map((s, i) => {
               if (!s.claims.length) return <span key={i}>{s.text}</span>
               return (
                 <span key={i} tabIndex={0} className={`group relative rounded-sm ${COLOR[claims[s.claims[0]].kind]}`}>
                   {s.text}
-                  <span className="popover absolute top-full left-0 z-10 hidden w-72 text-xs leading-4 whitespace-normal group-hover:block group-focus-within:block">
+                  <span className="popover absolute top-full left-0 z-10 hidden w-72 text-xs leading-4 whitespace-normal no-underline group-hover:block group-focus-within:block">
                     {s.claims.map((n) => (
                       <span key={n} className="block">
                         <b>{claims[n].source}</b>

@@ -13,14 +13,14 @@ const HAS_DRAFT = `l.status!='skipped' AND ${CLIENT} AND EXISTS (SELECT 1 FROM d
 const HAS = (type: string) => `${CLIENT} AND EXISTS (SELECT 1 FROM events e WHERE e.lead_id=l.id AND e.type='${type}')`
 
 function Bar({ value, max }: { value: number; max: number }) {
-  return <span className="block h-2 w-full rounded-sm bg-surface-2"><span className="block h-2 rounded-sm bg-ink-subtle" style={{ width: `${max ? Math.min(100, (value / max) * 100) : 0}%` }} /></span>
+  return <span className="block h-2 w-full rounded-sm bg-surface-2"><span className="block h-2 rounded-sm bg-ink" style={{ width: `${max ? Math.min(100, (value / max) * 100) : 0}%` }} /></span>
 }
 
 function Stat({ title, value, note, hint }: { title: string; value: string; note?: React.ReactNode; hint?: string }) {
   return (
-    <div className="card" title={hint}>
-      <h2>{title}</h2>
-      <p className="mb-1 text-2xl font-semibold tracking-tight text-ink tabular-nums">{value}</p>
+    <div className="flex flex-col" title={hint}>
+      <h2 className="mb-0 font-sans text-sm text-ink-subtle">{title}</h2>
+      <p className="order-first font-serif text-5xl leading-tight text-ink">{value}</p>
       {note && <p className="text-xs text-ink-subtle">{note}</p>}
     </div>
   )
@@ -83,7 +83,7 @@ export default async function Insights() {
         Data as of {new Date().toISOString().slice(11, 16)} UTC · {run.runs} pipeline {run.runs === 1 ? 'run' : 'runs'}
         {run.finished_at && ` · last finished ${ago(run.finished_at)}`}
       </p>
-      <section className="grid grid-cols-4 gap-3">
+      <section className="grid grid-cols-4 gap-6 border-y border-hairline py-5">
         <Stat title="Drafts" value={String(f.drafted)} />
         <Stat title="Cost per draft" value={f.drafted ? `$${((cost.cost ?? 0) / f.drafted).toFixed(4)}` : '—'} hint={`All in: $${(cost.cost ?? 0).toFixed(4)} (skipped leads too) / ${f.drafted} drafted`} />
         <Stat title="Precision" value={pct(c.tp, c.tp + c.fp)} hint={`TP / (TP + FP) = ${c.tp} / ${c.tp + c.fp}`} note={c.tp + c.fp === 0 && labelHint} />
@@ -110,7 +110,7 @@ export default async function Insights() {
       <details>
         <summary className="btn list-none">Details ▸</summary>
         <div className="mt-4 space-y-6">
-      <section className="grid grid-cols-4 gap-3">
+      <section className="grid grid-cols-4 gap-6 border-y border-hairline py-5">
         <Stat title="Agreement" value={pct(c.tp + c.tn, c.n)} hint={`(TP + TN) / N = ${c.tp + c.tn} / ${c.n} labeled`} />
         <Stat title="Edited" value={pct(f.edited, f.drafted)} hint={`edited / drafted = ${f.edited} / ${f.drafted}`} />
       </section>
@@ -142,7 +142,7 @@ export default async function Insights() {
         </div>
       </section>
 
-      <section className="grid grid-cols-4 gap-3">
+      <section className="grid grid-cols-4 gap-6 border-y border-hairline py-5">
         <Stat title="Cost per lead" value={cost.n ? `$${((cost.cost ?? 0) / cost.n).toFixed(4)}` : '—'} hint={`${cost.n} processed leads`} />
         <Stat title="Time per lead" value={cost.n ? `${avgSec.toFixed(1)} s` : '—'} hint={`model calls only, ${((cost.latency ?? 0) / 60000).toFixed(1)} min in total`} />
         <Stat title="Manual equivalent" value={`${((f.drafted * MANUAL_MIN) / 60).toFixed(1)} h`} hint={`${f.drafted} drafted × ~${MANUAL_MIN} min by hand`} />

@@ -69,7 +69,7 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<Re
                 </span>
                 {l.human_label !== null && <span className="text-xs text-ink-subtle" title={l.human_label ? 'labeled fit' : 'labeled no fit'}>{l.human_label ? '✓' : '✗'}</span>}
                 {tab !== 'drafted' && integration[i] && <span className="pill">integration</span>}
-                {l.product && <span className="pill">{l.product}</span>}
+                {l.product && <span className="pill pill-ink">{l.product}</span>}
                 <span className="w-8 text-right font-mono text-xs tabular-nums text-ink-muted">{l.score?.toFixed(2) ?? '—'}</span>
                 </span>
                 <span className="block truncate text-xs text-ink-subtle">
@@ -86,13 +86,15 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<Re
       {lead ? (
         <Detail lead={lead} tab={tab} mode={mode} prev={queue[index - 1]?.id ?? null} next={queue[index + 1]?.id ?? (index < 0 ? (queue[0]?.id ?? null) : null)} />
       ) : (
-        <p className="p-8 text-ink-subtle">
+        <div className="empty m-4 self-start">
+        <p>
           {tab !== 'drafted'
             ? `No ${tab} leads.`
             : run.finished_at
               ? `Queue is empty — last pipeline run ${ago(run.finished_at)} · ${run.drafted ?? 0} drafts.`
               : 'Queue is empty — no pipeline run has finished yet.'}
         </p>
+        </div>
       )}
     </main>
     </>
@@ -145,7 +147,7 @@ async function Detail({ lead, tab, mode, prev, next }: { lead: Lead; tab: string
             {[role, lead.description].filter(Boolean).map((text, i) => `${source || i ? ' · ' : ''}${text}`)}
           </p>
           <p className="flex items-center gap-2 text-xs whitespace-nowrap text-ink-subtle">
-            <span className="pill">{lead.product ?? 'not scored'}</span>
+            <span className="pill pill-ink">{lead.product ?? 'not scored'}</span>
             {lead.drex_fit !== null && <span className="tabular-nums">fit {lead.drex_fit.toFixed(2)}</span>}
             {drex.integration && <span className="pill">integration</span>}
             {drex.contributesToTool && <span className="pill">contributes to a tool</span>}

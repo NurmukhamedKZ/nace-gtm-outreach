@@ -106,7 +106,7 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
           </details>
         ))}
       </div>
-      {rows.length === 0 && <p className="p-4 text-ink-subtle">No leads match.</p>}
+      {rows.length === 0 && <div className="empty mt-4"><p>No leads match.</p></div>}
     </div>
     </main>
     </>

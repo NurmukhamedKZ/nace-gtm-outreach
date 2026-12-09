@@ -7,7 +7,8 @@ seed_repos: [BerriAI/litellm, infiniflow/ragflow, ClickHouse/ClickHouse]
 # Jev users are the best leads: the code searches for these patterns run in every run, before the rotation.
 search_first: ['@typesafe-ai/sdk', TYPESAFE_BASE_URL, TYPESAFE_API_KEY, api.typesafe.ai]
 
-# Searched once per language: without it GitHub returns READMEs, which are no signal (0 of 30 for api.typesafe.ai).
+# Searched once per language: without it GitHub returns mostly READMEs, which are no signal. Usable results of 30:
+# api.typesafe.ai 0 -> 30 (python), TYPESAFE_API_KEY 0 -> 25, TYPESAFE_BASE_URL only 3 without it.
 code_only: [TYPESAFE_BASE_URL, TYPESAFE_API_KEY, api.typesafe.ai,
             reply with only, respond with exactly one of, reply with exactly one of]
 

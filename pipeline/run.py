@@ -1,6 +1,6 @@
 """One run: discover -> filter -> enrich -> score -> evidence -> draft.
 
-    python pipeline/run.py [--limit N] [--max-queries N] [--only seed|code|stars] [--no-llm]
+    python pipeline/run.py [--limit N] [--max-queries N] [--only seed|code|commits|stars] [--no-llm]
     python pipeline/run.py --repo owner/name    analyze one repository
     python pipeline/run.py --queue              analyze the repositories asked for in the dashboard
     python pipeline/run.py --redraft            write the queued letters again
@@ -455,9 +455,11 @@ def authorship_note(login, signals, evidence):
         return (f'EVIDENCE lines with a "commit" field were added by the RECIPIENT in their own commit to {committed}'
                 ' (the field is that commit\'s message): say it is from their commit. Say "you" about nothing else'
                 " in that repository.\n")
+    quoted = {c[0] for e in evidence if (c := cited(e))}
     contributed = next((e["repo"] for e in evidence if e.get("repo")), None) or \
-        next((s["repo"] for s in signals if s["kind"] == "contributor" and not rules.from_commit(s)
-              or s["kind"] in ("code", "dependency") and s["repo"].split("/")[0].lower() != login.lower()), None)
+        next((s["repo"] for s in signals if s["kind"] == "contributor" and not rules.from_commit(s)), None) or \
+        next((s["repo"] for s in signals if s["kind"] in ("code", "dependency") and s["repo"].lower() in quoted
+              and s["repo"].split("/")[0].lower() != login.lower()), None)  # they wrote one line of it, by blame
     if not contributed:
         return ""
     if contributed.split("/")[0].lower() == login.lower():

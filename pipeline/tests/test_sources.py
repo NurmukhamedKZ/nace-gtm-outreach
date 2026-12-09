@@ -142,6 +142,15 @@ def test_a_known_author_is_not_looked_at_again(conn, monkeypatch):
     assert not hub.paths and not found.dirty and len(signals(conn)) == 1
 
 
+def test_a_commit_does_not_replace_the_code_line_already_found(conn, monkeypatch):
+    # with a commit signal the evidence is taken from commits only, so the line we have would be dropped
+    db.upsert_signal(conn, {"repo": "alice/gw", "login": "alice", "product": "drex", "strength": "M", "kind": "code",
+                            "ref": "app/llm.py", "url": "u", "snippet": "reply with only", "updated_at": "2026-12-01T00:00:00Z"})
+    hub = CommitHub(monkeypatch, [found_commit()])
+    Discover(conn, CFG).commits()
+    assert not hub.paths and [s["kind"] for s in signals(conn)] == ["code"]
+
+
 @pytest.mark.parametrize("login,leads", [("dan", ["dan"]), ("mallory", [])])
 def test_in_somebody_elses_repository_only_a_contributor_counts(conn, monkeypatch, login, leads):
     CommitHub(monkeypatch, [found_commit("acme/gw", login)])
@@ -241,9 +250,34 @@ def test_blame_is_asked_once_per_signal(conn, monkeypatch):
 
 
 def test_the_draft_does_not_call_the_repository_theirs():
-    signal = {"repo": "acme/gw", "kind": "dependency", "url": "u"}
-    assert 'never "your code"' in run.authorship_note("dana", [signal], [{"id": "e1"}])
-    assert run.authorship_note("acme", [signal], [{"id": "e1"}]) == ""
+    signal = {"repo": "Acme/gw", "kind": "dependency", "url": "u"}
+    quoted = [{"id": "e1", "url": "https://github.com/Acme/gw/blob/s/requirements.txt#L3"}]
+    assert 'say "in Acme/gw", never "your code"' in run.authorship_note("dana", [signal], quoted)
+    assert run.authorship_note("acme", [signal], quoted) == ""
+
+
+def test_lines_from_their_own_repository_are_not_put_into_another():
+    signals = [{"repo": "dana/app", "kind": "code", "url": "u"}, {"repo": "acme/gw", "kind": "code", "url": "u"}]
+    own = [{"id": "e1", "url": "https://github.com/dana/app/blob/s/a.py#L3"}]
+    assert run.authorship_note("dana", signals, own) == ""
+
+
+@pytest.mark.parametrize("text", [
+    "sentence-transformers\nflask\ntransformers\n",   # a longer name holds the shorter one
+    "# transformers is below\nflask\n  transformers\n",
+])
+def test_blame_takes_the_line_itself_not_one_that_contains_it(conn, monkeypatch, text):
+    hit = HIT | {"text_matches": [{"fragment": "transformers"}]}
+    query = {"q": "q", "level": "S", "pattern": "transformers", "product": "drex"}
+    assert code_hit(conn, monkeypatch, blame("dana", text), query=query, hit=hit)[0] == ["dana"]
+
+
+def test_a_key_in_the_found_line_is_not_stored(conn, monkeypatch):
+    line = 'TYPESAFE_API_KEY = "ts-live-9f3a8b2c1d4e5f60"'
+    hit = HIT | {"path": "app/config.py", "text_matches": [{"fragment": line}]}
+    query = {"q": "q", "level": "M", "pattern": "TYPESAFE_API_KEY", "product": "drex"}
+    assert code_hit(conn, monkeypatch, blame("dana", f"a\nb\n{line}\n"), query=query, hit=hit)[0] == ["dana"]
+    assert signals(conn)[0]["snippet"] == 'TYPESAFE_API_KEY = "<redacted>"'
 
 
 def test_the_email_is_the_line_authors_own_from_the_repository_of_the_signal(conn, monkeypatch):

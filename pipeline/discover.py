@@ -44,7 +44,10 @@ def line_author(full_name, path, line):
     owner, name = full_name.split("/")
     try:
         data = github.graphql(BLAME, {"owner": owner, "name": name, "path": path, "file": f"HEAD:{path}"})["repository"]
-        number = next(n for n, x in enumerate(data["file"]["text"].split("\n"), 1) if line in x)
+        rows = list(enumerate(data["file"]["text"].split("\n"), 1))
+        # the line itself first: "transformers" is also inside "sentence-transformers". A search fragment may
+        # start mid-line, hence the second try
+        number = next((n for n, x in rows if x.strip() == line), None) or next(n for n, x in rows if line in x)
         ranges = data["defaultBranchRef"]["target"]["blame"]["ranges"]
         found = next(r for r in ranges if r["startingLine"] <= number <= r["endingLine"])
         login = found["commit"]["author"]["user"]["login"]
@@ -326,7 +329,7 @@ class Discover:
             if not login or rules.is_bot(login, author.get("type") if repo["is_org"] else None):
                 return
         self.add(login, repo=full_name, product=query["product"], strength="S" if level == "S" else "M",
-                 kind=kind, ref=path, url=item["html_url"], snippet=snippet.strip(), updated_at=updated)
+                 kind=kind, ref=path, url=item["html_url"], snippet=rules.redact(snippet.strip()), updated_at=updated)
 
     # --- commit search: the pain shows in what people say they fixed ---
 
@@ -349,9 +352,10 @@ class Discover:
         if item["repository"].get("fork") or not login or rules.is_bot(login, author.get("type")) \
                 or re.match(r"revert\b", item["commit"]["message"], re.I):
             return
-        # one signal per person and repository: a newer commit is no news and would send the lead to Drex again
-        if self.conn.execute("SELECT 1 FROM signals WHERE repo=? AND kind='contributor' AND ref=?",
-                             (full_name, login)).fetchone():
+        # once per person and repository: a newer commit is no news and would send the lead to Drex again, and next
+        # to a code line already found a commit signal would push that line out of the evidence
+        if self.conn.execute("SELECT 1 FROM signals WHERE repo=? AND login=?"
+                             " AND kind IN ('code','dependency','contributor')", (full_name, login)).fetchone():
             return
         repo = self.repo(full_name)
         if rules.repo_blocked(repo, self.cfg, self.now) or not self.takes_part(login, full_name):

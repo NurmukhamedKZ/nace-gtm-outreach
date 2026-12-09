@@ -217,6 +217,59 @@ def test_a_run_only_sees_a_copy_of_the_database(tmp_path, monkeypatch):
     assert missing == [{"lead_id": 7, "login": "nobody"}]
 
 
+def test_a_run_pins_each_lead_finds_its_email_again_and_follows_it_to_the_queue(tmp_path, monkeypatch):
+    import db
+
+    base = tmp_path / "base.db"
+    conn = db.connect(f"file:{base}")
+    conn.execute("INSERT INTO repos (full_name, stars) VALUES ('o/r', 1)")
+    for number, login in enumerate("abc", 1):
+        conn.execute("INSERT INTO leads (id, token, login, repo) VALUES (?, ?, ?, 'o/r')", (number, login, login))
+        conn.execute("INSERT INTO signals (repo, login, product, strength, kind, ref) VALUES"
+                     " ('o/r', ?, 'drex', 'S', 'issue', ?)", (login, f"#{number}"))
+    # "a" got email and company from a commit, "c" had both in the profile
+    conn.execute("INSERT INTO people (login, email, email_source, company) VALUES ('a', 'a@corp.io', 'commit', 'corp.io')")
+    conn.execute("INSERT INTO people (login) VALUES ('b')")
+    conn.execute("INSERT INTO people (login, email, email_source) VALUES ('c', 'c@corp.io', 'profile')")
+    conn.commit()
+    conn.close()
+    asked, seen = [], {}
+
+    def request(method, path, **kwargs):
+        asked.append((path, kwargs.get("params")))
+        return answer(200, [])
+
+    def broken_tarball(full_name):
+        raise RuntimeError("connection reset")
+
+    def judge(cfg, login, person, repo, signals, requested, now):
+        seen[login] = (person["email"], person["company"])
+        if login == "b":  # a tool with plug-in engines: not selected, production still writes to it
+            return answers(uses=0.05, engines=0.9), 0.04, False
+        if login == "c":
+            try:
+                github.tarball("o/r")  # what usage_sources does: swallow and carry on
+            except Exception:
+                pass
+        return answers(), 0.7, True
+
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    monkeypatch.setattr(github, "request", request)
+    monkeypatch.setattr(github, "tarball", broken_tarball)
+    monkeypatch.setattr(llm, "post", llm.post)
+    monkeypatch.setattr(run, "judge", judge)
+    monkeypatch.setattr(run, "extract_evidence", lambda *a, **k: ["a line"])
+    rows, _, _ = bench.evaluate(bench.ROOT, {1: ("a", 1), 2: ("b", 1), 3: ("c", 1)}, {},
+                                {1: "2026-12-08", 2: "2026-12-09", 3: "2026-12-09"}, base, tmp_path)
+    a, b, c = rows
+    assert seen["a"] == (None, None) and seen["c"] == ("c@corp.io", None)
+    assert (a["passed"], a["queued"], a["lost_at"], a["integration"]) == (True, False, "no_email", False)
+    assert ("/repos/o/r/commits", {"author": "a", "per_page": 20, "until": "2026-12-08T23:59:59Z"}) in asked
+    assert (b["passed"], b["queued"], b["integration"]) == (False, False, True)
+    assert "connection reset" in c["error"] and not a["error"]
+    assert (tmp_path / "models").is_dir()  # the model cache is on
+
+
 def test_copy_takes_every_row_and_drops_the_seeded_ones(tmp_path):
     schema = (bench.ROOT / "db/schema.sql").read_text()
     source = sqlite3.connect(":memory:")
@@ -242,8 +295,11 @@ def models(tmp_path, monkeypatch):
         calls.append(body)
         if "systemone" in url:
             return {"answers": {"n": len(calls)}, "usage": {"input_tokens": 1_000_000}}
-        content = "" if body["messages"][0]["content"] == "mute" else f"answer {len(calls)}"
-        return {"choices": [{"message": {"content": content}}], "usage": {"cost": 0.5}}
+        prompt = body["messages"][0]["content"]
+        content = {"mute": "", "refuse": "I cannot help with that.", "cut": '{"n": 0}'}.get(
+            prompt, f'{{"n": {len(calls)}}}')
+        return {"choices": [{"message": {"content": content}, "finish_reason": "length" if prompt == "cut" else "stop"}],
+                "usage": {"cost": 0.5}}
 
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-secret")
     monkeypatch.setitem(llm.meter, "cost", 0.0)
@@ -258,19 +314,20 @@ def models(tmp_path, monkeypatch):
 
 def test_model_hit_does_not_ask_and_costs_nothing(models, tmp_path):
     calls, _ = models
-    assert [llm.chat("m", "p"), llm.chat("m", "p")] == ["answer 1", "answer 1"]
+    assert [llm.chat("m", "p"), llm.chat("m", "p")] == ['{"n": 1}', '{"n": 1}']
     assert len(calls) == 1 and llm.meter["cost"] == 0.5
-    assert llm.chat("m", "another prompt") == "answer 2"  # changed input, a real request
+    assert llm.chat("m", "another prompt") == '{"n": 2}'  # changed input, a real request
     for _ in range(2):  # Drex goes through the same door and is billed by its tokens
         assert drex.system_one("nace-secret", "state", {})["answers"] == {"n": 3}
     assert len(calls) == 3 and llm.meter["cost"] == pytest.approx(1.04)
     assert not any("secret" in f.read_text() for f in tmp_path.iterdir())
 
 
-def test_an_empty_model_answer_is_not_cached(models):
+@pytest.mark.parametrize("prompt", ["mute", "refuse", "cut"])
+def test_an_unusable_model_answer_is_not_cached(models, prompt):
     calls, _ = models
-    llm.chat("m", "mute")
-    llm.chat("m", "mute")
+    llm.chat("m", prompt)
+    llm.chat("m", prompt)
     assert len(calls) == 2
 
 
@@ -278,10 +335,10 @@ def test_fresh_models_ask_again_and_leave_the_stored_answer(models):
     calls, install = models
     llm.chat("m", "p")
     install(fresh=True)
-    assert [llm.chat("m", "p"), llm.chat("m", "p")] == ["answer 2", "answer 3"]
+    assert [llm.chat("m", "p"), llm.chat("m", "p")] == ['{"n": 2}', '{"n": 3}']
     assert llm.meter["cost"] == 1.5
     install()
-    assert llm.chat("m", "p") == "answer 1" and len(calls) == 3
+    assert llm.chat("m", "p") == '{"n": 1}' and len(calls) == 3
 
 
 # --- GitHub as of the labeling day ---
@@ -378,6 +435,12 @@ def test_the_pinned_tarball_name_reaches_the_right_url(monkeypatch):
 LINE = 'model = pick_label(["spam", "ham"])'
 
 
+def answers(uses=0.9, engines=None):
+    found = {"product": {"choice": "drex", "probabilities": {"drex": 0.9}},
+             "worth_contacting": {"noul": 0.9}, "uses_not_provides": {"noul": uses}}
+    return {"answers": found | ({"accepts_engines": {"noul": engines}} if engines is not None else {})}
+
+
 @pytest.fixture
 def queue(tmp_path, monkeypatch):
     """A lead that passed judge, with GitHub and the model answering from a record."""
@@ -403,10 +466,7 @@ def queue(tmp_path, monkeypatch):
     signal = {"repo": "o/r", "login": "a", "kind": "code", "ref": "app.py", "snippet": LINE, "product": "drex",
               "strength": "S", "url": f"https://github.com/o/r/blob/{SHA}/app.py", "updated_at": "2026-12-01"}
     person = {"login": "a", "email": None, "company": None}
-    result = {"answers": {"product": {"choice": "drex", "probabilities": {"drex": 0.9}},
-                          "worth_contacting": {"noul": 0.9}, "uses_not_provides": {"noul": 0.9}}}
-
-    def walk():
+    def walk(result=answers()):
         return bench.lost_at(run, rules, conn, rules.load_config(), dict(person),
                              {"full_name": "o/r", "stars": 10}, signal, [signal], result)
 
@@ -429,6 +489,20 @@ def test_a_lead_without_a_line_to_quote_is_lost_at_evidence(queue):
     assert walk() == "no_evidence"
     recorded["quote"] = "a line the model made up"
     assert walk() == "no_evidence"
+
+
+def test_a_vendor_employee_is_lost_after_the_email(queue):
+    recorded, person, walk = queue
+    person |= {"email": "a@example.org", "company": rules.load_config()["seed_repos"][0].split("/")[0]}
+    assert walk() == "vendor_staff"
+
+
+def test_an_integrator_needs_a_line_but_no_email(queue):
+    recorded, person, walk = queue
+    integrator = answers(uses=0.05, engines=0.9)
+    assert walk(integrator) is None
+    recorded["quote"] = None
+    assert walk(integrator) == "no_evidence"
 
 
 def test_queue_metrics_and_losses_of_good_leads():

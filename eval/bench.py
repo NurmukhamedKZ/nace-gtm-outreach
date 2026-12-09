@@ -76,14 +76,26 @@ def cache_models(llm, folder, fresh=False):
             data["usage"] = (data.get("usage") or {}) | {"cost": 0, "input_tokens": 0}
             return data
         data = real(url, key, body)
-        # an error in a 200 or an empty answer is a bad moment, not something to repeat forever
-        answered = data.get("answers") or any(
-            (c.get("message") or {}).get("content") for c in data.get("choices") or [])
-        if answered and not file.exists():
+        if not file.exists() and usable(llm, data):
             save(file, json.dumps(data).encode())
         return data
 
     llm.post = post
+
+
+def usable(llm, data):
+    """An answer worth repeating forever. Not an error inside a 200, an empty or cut off answer, or prose where
+    the pipeline reads JSON: those are a bad moment, and the next run should ask again."""
+    if data.get("answers"):
+        return True
+    choice = (data.get("choices") or [{}])[0]
+    if choice.get("finish_reason") == "length":
+        return False
+    try:
+        llm.parse_json((choice.get("message") or {}).get("content") or "")
+    except ValueError:
+        return False
+    return True
 
 
 def cache_github(github, folder):
@@ -358,7 +370,7 @@ def evaluate(code, labels, stratum, as_of, base_db, data, fresh=False):
     """Judge every labeled lead with the code in `code`, on a throwaway copy of the database, and follow the ones
     that pass to the queue. The caches are in the folder `data`."""
     rows, missing, failed_in_a_row = [], [], 0
-    pin = {"until": None, "shas": {}, "unpinned": []}  # of the lead being judged
+    pin = {"until": None, "shas": {}, "unpinned": [], "failed": []}  # of the lead being judged
     with tempfile.TemporaryDirectory() as tmp:
         copy = Path(tmp) / "run.db"
         shutil.copy(base_db, copy)
@@ -375,9 +387,26 @@ def evaluate(code, labels, stratum, as_of, base_db, data, fresh=False):
         cache_github(github, data / "cache")
         pin_github(github, pin)  # on top: the cache keeps the pinned requests
         cache_models(llm, data / "models", fresh)
+
+        def watched(call):
+            """usage_sources and extract_evidence swallow a failed download or model call and fall back: remember
+            it, or the lead would count as decided on less than the code asked for."""
+            def wrapper(*args):
+                try:
+                    return call(*args)
+                except Exception as error:
+                    if not github.is_gone(error):
+                        pin["failed"].append(f"{type(error).__name__}: {error}")
+                    raise
+            return wrapper
+
+        github.tarball, llm.post = watched(github.tarball), watched(llm.post)
         conn = db.connect(f"file:{copy}")
         # production added these after a lead passed: the queue path has to find them again
-        conn.execute("UPDATE people SET email=NULL, email_source=NULL WHERE email_source='commit'")
+        for p in conn.execute("SELECT login, email, company FROM people WHERE email_source='commit'").fetchall():
+            company = None if p["company"] == rules.company(None, p["email"], None) else p["company"]
+            conn.execute("UPDATE people SET email=NULL, email_source=NULL, company=? WHERE login=?",
+                         (company, p["login"]))
         conn.commit()
         cfg = rules.load_config()
         people = run.signals_by_login(conn, cfg)
@@ -391,13 +420,14 @@ def evaluate(code, labels, stratum, as_of, base_db, data, fresh=False):
             login = lead["login"]
             row = {"lead_id": lead_id, "login": login, "repo": lead["repo"], "label": label,
                    "stratum": stratum.get(lead_id), "as_of": as_of[lead_id], "passed": False, "queued": False,
-                   "lost_at": None, "skip_reason": None, "product": None, "fit": None, "answers": None,
-                   "pattern": None, "signal_product": None, "unpinned": [], "error": None}
+                   "lost_at": None, "integration": False, "skip_reason": None, "product": None, "fit": None,
+                   "answers": None, "pattern": None, "signal_product": None, "unpinned": [], "error": None}
             rows.append(row)
             try:
                 signals = people.get(login, [])
                 now = datetime.fromisoformat(f"{as_of[lead_id]}T23:59:59+00:00")
-                pin.update(until=f"{as_of[lead_id]}T23:59:59Z", shas=signal_shas(signals), unpinned=row["unpinned"])
+                pin.update(until=f"{as_of[lead_id]}T23:59:59Z", shas=signal_shas(signals), unpinned=row["unpinned"],
+                           failed=[])
                 best = rules.group(signals, pushed, now)["best"] if signals else None
                 repo = repos[best["repo"] if best else lead["repo"]]
                 # the order process_lead gives judge: the best signal first
@@ -419,9 +449,13 @@ def evaluate(code, labels, stratum, as_of, base_db, data, fresh=False):
                 answers = result.get("answers")
                 row |= {"passed": bool(passed), "fit": fit, "skip_reason": result.get("skip_reason"),
                         "answers": answers, "product": answers and answers["product"]["choice"]}
+                # production writes to such a tool's maintainers even when it fails selection, see report()
+                row["integration"] = bool(answers) and bool(run.integrator(cfg, result, repo["full_name"]))
                 if passed:
                     row["lost_at"] = lost_at(run, rules, conn, cfg, person, repo, best, signals, result)
                     row["queued"] = row["lost_at"] is None
+                if pin["failed"]:
+                    raise RuntimeError(f"a call failed and the pipeline went on without it: {pin['failed'][0]}")
                 failed_in_a_row = 0
             except llm.Fatal:
                 raise
@@ -475,6 +509,9 @@ def report(result):
     lost = result["losses"]
     print(f"\ngood leads: {lost['good']}, selected {lost['selected']}, queued {lost['queued']}; lost on the way: "
           + (", ".join(f"{step} {n}" for step, n in sorted(lost["lost"].items())) or "none"))
+    aside = [r for r in result["leads"] if r["integration"] and not r["passed"] and not r["error"]]
+    print(f"not counted above: {len(aside)} leads ({sum(r['label'] for r in aside)} good) fail selection, "
+          "but production would put them in the integrator queue")
     unpinned = [r for r in result["leads"] if r["unpinned"]]
     print(f"requests answered with today's data: {sum(len(r['unpinned']) for r in unpinned)}, "
           f"for {len(unpinned)} leads: {' '.join(str(r['lead_id']) for r in unpinned)}")

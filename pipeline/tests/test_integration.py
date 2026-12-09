@@ -26,18 +26,30 @@ def judged(uses, accepts, worth=0.9):
 def test_the_main_drex_request_is_the_measured_one(monkeypatch):
     """docs/eval.md describes this request: one more question in it shifts the other answers."""
     bodies = []
+    replies = answers(0.9)["answers"] | {"is_library": {"noul": 0.99}, "accepts_engines": {"noul": 0.7}}
 
     def post(url, key, body):
         bodies.append(body)
-        reply = answers(0.9)["answers"] | {"accepts_engines": {"noul": 0.7}}
-        return {"answers": reply, "usage": {"input_tokens": 1}}
+        return {"answers": {name: replies[name] for name in body["questions"]}, "usage": {"input_tokens": 1}}
 
     monkeypatch.setattr(run.llm, "post", post)
     monkeypatch.setenv("NACE_API_KEY", "test")
-    drex.ask("state")
+    result = drex.ask("state")
     assert drex.ask_engines("state") == {"noul": 0.7}
-    assert list(bodies[0]["questions"]) == ["product", "worth_contacting", "uses_not_provides"]
-    assert list(bodies[1]["questions"]) == ["accepts_engines"] and bodies[1]["state"] == "state"
+    assert [list(b["questions"]) for b in bodies] == [
+        ["product", "worth_contacting", "uses_not_provides"], ["is_library"], ["accepts_engines"]]
+    assert {b["state"] for b in bodies} == {"state"}
+    assert result["answers"]["is_library"] == {"noul": 0.99}
+    assert drex.fit(result) == drex.fit(answers(0.9))  # written down only
+
+
+def test_a_malformed_is_library_answer_fails_the_call(monkeypatch):
+    replies = answers(0.9)["answers"] | {"is_library": {"noul": "maybe"}}
+    monkeypatch.setattr(run.llm, "post", lambda url, key, body: {
+        "answers": {name: replies[name] for name in body["questions"]}, "usage": {"input_tokens": 1}})
+    monkeypatch.setenv("NACE_API_KEY", "test")
+    with pytest.raises(ValueError):
+        drex.ask("state")
 
 
 def test_the_haiku_fallback_answers_the_integration_question(monkeypatch):

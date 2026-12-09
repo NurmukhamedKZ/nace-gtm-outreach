@@ -173,6 +173,12 @@ def from_commit(signal):
         re.match(r"https://github\.com/[^/]+/[^/]+/commit/", signal["url"] or ""))
 
 
+def commit_sha(signal):
+    """The commit a contributor signal was taken from, or None."""
+    match = from_commit(signal) and re.search(r"/commit/(\w+)", signal["url"])
+    return match[1] if match else None
+
+
 def still_a_signal(cfg, signal):
     """Would today's rules still record this stored signal? Issues and stars do not rest on a line of code."""
     if from_commit(signal):

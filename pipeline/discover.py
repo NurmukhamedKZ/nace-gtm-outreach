@@ -70,11 +70,34 @@ def work_files(files):
     return sorted(kept, key=lambda f: (not rules.AI_PATH.search(f["filename"]), not rules.CODE.search(f["filename"])))
 
 
+def read_commit(full_name, sha, listed=None):
+    """One commit as `own_commits` returns it, or None: gone, or nothing in it shows its author's work."""
+    try:
+        data = github.get(f"/repos/{full_name}/commits/{sha}")
+    except Exception as error:
+        status = getattr(getattr(error, "response", None), "status_code", 0)
+        if not (github.is_gone(error) or status >= 500):  # GitHub fails on some very large diffs
+            raise
+        return None
+    kept = work_files(data.get("files") or [])
+    if not kept:
+        return None
+    about = listed or data
+    message = about["commit"]["message"].strip().split("\n")[0]
+    return {"url": about["html_url"], "date": about["commit"]["committer"]["date"],
+            "message": rules.redact(message)[:100], "files": kept}
+
+
 @lru_cache(maxsize=64)  # `--repo` asks about the same person at discovery, scoring and evidence
-def own_commits(full_name, login):
+def own_commits(full_name, login, first=None):
     """The person's latest commits in the repository, newest first, with only the files that can show their work,
-    secrets cut out. Merges and reverts bring back other people's lines.
+    secrets cut out. Merges and reverts bring back other people's lines. `first` is the sha of the commit that made
+    them a lead: it goes in front, however many came after it.
     ponytail: a commit of 50+ files is taken for a move or a vendored tree; a smaller move still counts as theirs."""
+    if first:
+        latest = own_commits(full_name, login)
+        found = next((c for c in latest if c["url"].endswith(f"/{first}")), None) or read_commit(full_name, first)
+        return (((found,) if found else ()) + tuple(c for c in latest if c is not found))[:COMMITS]
     try:
         listed = github.get(f"/repos/{full_name}/commits", {"author": login, "per_page": 20})
     except Exception as error:
@@ -83,22 +106,7 @@ def own_commits(full_name, login):
         return ()
     own = [c for c in listed
            if len(c.get("parents") or []) < 2 and not re.match(r"revert\b", c["commit"]["message"], re.I)]
-    commits = []
-    for item in own[:COMMITS]:
-        try:
-            data = github.get(f"/repos/{full_name}/commits/{item['sha']}")
-        except Exception as error:
-            status = getattr(getattr(error, "response", None), "status_code", 0)
-            if not (github.is_gone(error) or status >= 500):  # GitHub fails on some very large diffs
-                raise
-            continue
-        kept = work_files(data.get("files") or [])
-        if not kept:
-            continue
-        message = item["commit"]["message"].strip().split("\n")[0]
-        commits.append({"url": item["html_url"], "date": item["commit"]["committer"]["date"],
-                        "message": rules.redact(message)[:100], "files": kept})
-    return tuple(commits)
+    return tuple(commit for item in own[:COMMITS] if (commit := read_commit(full_name, item["sha"], item)))
 
 
 def repo_row(data, full_name=None):

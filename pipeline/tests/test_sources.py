@@ -3,10 +3,11 @@ import httpx
 import pytest
 
 import db
+import drex
 import github
 import rules
 import run
-from discover import Discover
+from discover import Discover, own_commits
 from test_pipeline import CFG, conn  # noqa: F401 (conn is a fixture)
 
 JEV = ["@typesafe-ai/sdk", "TYPESAFE_BASE_URL", "TYPESAFE_API_KEY", "api.typesafe.ai"]
@@ -294,3 +295,48 @@ def test_the_email_is_the_line_authors_own_from_the_repository_of_the_signal(con
     assert run.commit_email(conn, person, [{"repo": "acme/gw", "kind": "dependency", "ref": "requirements.txt"}]) \
         == "dana@dana.dev"
     assert asked == [("/repos/acme/gw/commits", "dana")]
+
+
+# --- the commit that made the lead is the one read ---
+
+@pytest.mark.parametrize("listed_too", [False, True])
+def test_the_commit_that_made_the_lead_is_read_even_when_newer_ones_hide_it(monkeypatch, listed_too):
+    def commit(sha, added):
+        return {"sha": sha, "parents": [{}], "html_url": f"https://github.com/alice/gw/commit/{sha}",
+                "commit": {"message": f"work {sha}", "committer": {"date": "2026-12-09T00:00:00Z"}},
+                "files": [{"filename": f"app/{sha}.py", "status": "modified", "patch": f"@@ -0,0 +1 @@\n+{added}"}]}
+
+    pain = commit("abc123", "retry(parse)")
+    newer = [commit(f"ffff{i}", "r = Router(model_list=m)") for i in range(6)]  # these match a rule, `pain` none
+    listed = newer[:2] + [pain] + newer[2:] if listed_too else newer
+    asked = []
+
+    def get(path, params=None, accept=None):
+        asked.append(path)
+        if path.endswith("/commits"):
+            return listed
+        return next(c for c in newer + [pain] if c["sha"] == path.rsplit("/", 1)[1])
+
+    class Stop(Exception):
+        pass
+
+    def ask(state):
+        asked.append(state)
+        raise Stop
+
+    own_commits.cache_clear()
+    monkeypatch.setattr(github, "get", get)
+    monkeypatch.setattr(run, "disqualified", lambda *a: None)
+    monkeypatch.setattr(run, "about", lambda name: ([], ""))
+    monkeypatch.setattr(drex, "ask", ask)
+    signal = {"repo": "alice/gw", "login": "alice", "kind": "contributor", "ref": "alice", "product": "drex",
+              "strength": "M", "url": f"{rules.diff_url(pain['html_url'], 'app/abc123.py')}R1",
+              "snippet": "app/abc123.py:1\ncommit: work abc123", "updated_at": "2026-12-09T00:00:00Z"}
+
+    assert run.sources_for(CFG, [signal])[0]["file"] == "app/abc123.py"  # what the letter may quote
+    with pytest.raises(Stop):
+        run.judge(CFG, "alice", {}, {"full_name": "alice/gw", "stars": 1, "description": ""}, [signal], False, None)
+    assert "retry(parse)" in asked[-1]                                   # what Drex reads
+    assert [c["message"] for c in own_commits("alice/gw", "alice", "abc123")][:2] == ["work abc123", "work ffff0"]
+    assert len(own_commits("alice/gw", "alice", "abc123")) == 5
+    assert asked.count("/repos/alice/gw/commits/ffff0") == 1             # the latest ones are not fetched twice

@@ -4,6 +4,12 @@
 
 seed_repos: [BerriAI/litellm, infiniflow/ragflow, ClickHouse/ClickHouse]
 
+# Jev users are the best leads: the code searches for these patterns run in every run, before the rotation.
+search_first: ['@typesafe-ai/sdk', TYPESAFE_BASE_URL, TYPESAFE_API_KEY, api.typesafe.ai]
+
+# Searched once per language: without it GitHub returns READMEs, which are no signal (0 of 30 for api.typesafe.ai).
+code_only: [TYPESAFE_BASE_URL, TYPESAFE_API_KEY, api.typesafe.ai]
+
 # Excluded when found in a repo name or description.
 negative: [tutorial, course, homework, awesome-, example, demo]
 
@@ -30,7 +36,7 @@ products:
              guardrails-ai, nemoguardrails, llm-guard, langgraph, crewai, autogen, smolagents]
     medium: [generate.choice, logprobs=True, logit_bias, respond with only,
              classify the following, answer yes or no, zero-shot-classification,
-             TYPESAFE_BASE_URL, TYPESAFE_API_KEY, rate on a scale of, llm-rubric,
+             TYPESAFE_BASE_URL, TYPESAFE_API_KEY, api.typesafe.ai, rate on a scale of, llm-rubric,
              which response is better, llama-guard, moderations.create,
              'bind_tools(', tool_choice=, if intent ==]
     weak: [inconsistent labels, failed to parse JSON, Jev, TypeSafe, judge is expensive,

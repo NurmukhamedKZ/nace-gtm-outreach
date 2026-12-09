@@ -249,8 +249,9 @@ class Discover:
 
     def code(self, max_queries):
         queries = rules.code_queries(self.cfg)
-        # never-run queries first, then the longest-waiting ones: each run takes the next slice
-        queries.sort(key=lambda q: db.get_cursor(self.conn, f"code:{q['q']}"))
+        # `search_first` every time, then never-run queries, then the longest-waiting ones: the next slice
+        first = self.cfg["search_first"]
+        queries.sort(key=lambda q: (q["pattern"] not in first, db.get_cursor(self.conn, f"code:{q['q']}")))
         for query in queries[:max_queries]:
             source = f"code:{query['q']}"
             try:

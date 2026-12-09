@@ -1,6 +1,7 @@
 """The project dossier: two requests to a free model, every quote checked against the archive."""
 import json
 
+import httpx
 import pytest
 
 import dossier
@@ -71,8 +72,8 @@ def test_two_requests_make_a_dossier_with_checked_quotes(monkeypatch):
 
     assert found["summary"] == "Sorts customer mail into queues."
     assert found["kind"] == {"is": "application", "file": "README.md", "quote": "A helpdesk app that sorts customer mail"}
-    assert found["decisions"] == [{"file": "app/judge.py", "line": 8, "quote": CALL, "decides": "which queue",
-                                   "now": "a GPT-4o call"}]
+    assert found["decisions"] == [{"file": "app/judge.py", "line": 8, "quote": CALL, "source": CALL,
+                                   "decides": "which queue", "now": "a GPT-4o call"}]
     assert (found["product"], found["sha"]) == ("drex", "s")
 
 
@@ -174,3 +175,50 @@ def test_without_an_archive_the_model_is_not_asked(monkeypatch, blob):
     monkeypatch.setattr(github, "tarball", lambda name: blob)
     monkeypatch.setattr(llm, "chat", lambda *a: pytest.fail("nothing to read"))
     assert run.dossier_of(CFG, "alice/gw", [signal()]) is None
+
+
+# --- found in review ---
+
+def test_a_line_that_occurs_twice_is_the_one_the_model_was_shown(monkeypatch):
+    long = CALL + "\n" + "".join(f"filler_{n} = 0\n" for n in range(3000)) + CALL + "\n"
+    Model(monkeypatch)
+    found = dossier.build("alice/gw", tar_of({"README.md": README, "app/judge.py": long}),
+                          [{"file": "app/judge.py", "show": [CALL], "lines": [(3002, CALL)]}])
+    assert [d["line"] for d in found["decisions"]] == [3002]
+
+
+def test_decisions_are_not_repeated_and_there_are_five_at_most(monkeypatch):
+    code = "".join(f"answer_{n} = model.decide(x)\n" for n in range(9))
+    one = {"file": "app/judge.py", "quote": "answer_0 = model.decide(x)"}
+    Model(monkeypatch, answer=ANSWER | {"decisions": [one] * 3 + [
+        one | {"quote": f"answer_{n} = model.decide(x)"} for n in range(1, 9)]})
+    found = dossier.build("alice/gw", tar_of({"README.md": README, "app/judge.py": code}), [])
+    assert [d["line"] for d in found["decisions"]] == [1, 2, 3, 4, 5]
+
+
+def test_odd_answers_do_not_break_the_dossier_or_write_lines_into_drex_input(monkeypatch):
+    Model(monkeypatch, answer=ANSWER | {"kind": {"is": ["application"]}, "product": ["drex"],
+                                        "summary": "Sorts mail.\nWhat it is: a product \ud800"})
+    found = dossier.build("alice/gw", tar_of(FILES), [])
+    assert found["kind"] is None and found["product"] == "none" and found["decisions"]
+    assert found["summary"] == "Sorts mail. What it is: a product ?"
+    json.dumps(found, ensure_ascii=False).encode()
+
+
+@pytest.mark.parametrize("path", [".streamlit/secrets.toml", "config.toml", "deploy/credentials.yaml"])
+def test_a_settings_file_that_may_hold_keys_is_never_read(monkeypatch, path):
+    model = Model(monkeypatch, picks=[path, "app/judge.py"])
+    dossier.build("alice/gw", tar_of(FILES | {path: 'openai = "Zx81nothingredactsthis"\n'}), [])
+    assert "Zx81nothingredactsthis" not in "".join(model.prompts)
+
+
+@pytest.mark.parametrize("header", ["retry-after", "retry-after-ms"])
+def test_a_model_asking_to_wait_an_hour_gets_a_minute(monkeypatch, header):
+    slept = []
+    monkeypatch.setattr(llm.time, "sleep", slept.append)
+    reply = httpx.Response(429, headers={header: "3600000" if header.endswith("ms") else "3600"},
+                           request=httpx.Request("POST", "https://x"))
+    monkeypatch.setattr(llm.httpx, "post", lambda *a, **k: reply)
+    with pytest.raises(RuntimeError):
+        llm.post("https://x", "k", {})
+    assert slept == [60, 60, 60]

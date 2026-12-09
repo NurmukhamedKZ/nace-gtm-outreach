@@ -1,3 +1,5 @@
+import base64
+import json
 import os
 import sqlite3
 import sys
@@ -9,7 +11,11 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "pipeline"))
 import bench
 import copy_db
+import drex
 import github
+import llm
+import rules
+import run
 
 
 def answer(status, body=None):
@@ -128,19 +134,27 @@ def test_changes_say_who_got_better_and_worse():
     assert [r["lead_id"] for r in bench.differing(BASE, new)] == [1, 2, 3]
 
 
+BETTER = [row(1, 1, True, "queue"), row(2, 0, False, "queue"), row(3, 1, True, "skipped"),
+          row(4, 0, False, "skipped")]
+
+
 def test_accept_when_recall_up_precision_kept_and_gain_beats_noise():
-    new = [row(1, 1, True, "queue"), row(2, 0, False, "queue"), row(3, 1, True, "skipped"),
-           row(4, 0, False, "skipped")]
-    assert bench.verdict(BASE, new, noise=1)[0]
-    accepted, checks = bench.verdict(BASE, new, noise=2)  # 2 fixed - 0 broken < 4
-    assert not accepted and [ok for ok, _ in checks] == [True, True, False]
+    base, new = BASE + [row(5, 0, True)], BETTER + [row(5, 0, False)]  # 3 fixed
+    assert bench.verdict(base, new, noise=1)[0]
+    accepted, checks = bench.verdict(base, new, noise=2)  # 3 fixed - 0 broken < 4
+    assert not accepted and [ok for ok, _ in checks] == [True, True, False, True]
+
+
+def test_reject_a_gain_of_less_than_three_leads_even_without_noise():
+    accepted, checks = bench.verdict(BASE, BETTER, noise=0)  # 2 fixed
+    assert not accepted and [ok for ok, _ in checks] == [True, True, True, False]
 
 
 def test_reject_when_precision_drops():
     worse = [row(1, 1, True, "queue"), row(2, 0, True, "queue"), row(3, 1, False, "skipped"),
              row(4, 0, True, "skipped")]
     accepted, checks = bench.verdict(BASE, worse, noise=0)
-    assert not accepted and [ok for ok, _ in checks] == [False, False, False]
+    assert not accepted and [ok for ok, _ in checks] == [False, False, False, False]
 
 
 def queued(good_passed, bad_passed):
@@ -180,7 +194,7 @@ def test_a_run_only_sees_a_copy_of_the_database(tmp_path, monkeypatch):
 
     def judge(cfg, login, person, repo, signals, requested, now):
         seen.update(url=os.environ["DATABASE_URL"], token=os.environ.get("DATABASE_AUTH_TOKEN"),
-                    first=signals[0]["ref"])
+                    first=signals[0]["ref"], now=now.isoformat())
         writer = db.connect()  # what a careless variant would do
         writer.execute("DELETE FROM leads")
         writer.commit()
@@ -191,11 +205,13 @@ def test_a_run_only_sees_a_copy_of_the_database(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "path", list(sys.path))
     monkeypatch.setattr(github, "request", github.request)  # evaluate() wraps them, put them back afterwards
     monkeypatch.setattr(github, "tarball", github.tarball)
+    monkeypatch.setattr(llm, "post", llm.post)
     monkeypatch.setattr(run, "judge", judge)
-    rows, missing, _ = bench.evaluate(bench.ROOT, {1: ("a", 1), 7: ("nobody", 0)}, {1: "queue"}, base,
-                                      tmp_path / "cache")
+    rows, missing, _ = bench.evaluate(bench.ROOT, {1: ("a", 1), 7: ("nobody", 0)}, {1: "queue"},
+                                      {1: "2026-12-08", 7: "2026-12-08"}, base, tmp_path)
     assert seen["url"].startswith("file:") and seen["url"] != f"file:{base}"
     assert seen["token"] is None and seen["first"] == "strong"
+    assert seen["now"] == "2026-12-08T23:59:59+00:00"  # the labeling day of this lead, not today
     assert base.read_bytes() == before
     assert [(r["lead_id"], r["skip_reason"], r["error"]) for r in rows] == [(1, "inactive", None)]
     assert missing == [{"lead_id": 7, "login": "nobody"}]
@@ -213,3 +229,228 @@ def test_copy_takes_every_row_and_drops_the_seeded_ones(tmp_path):
     assert target.execute("SELECT value FROM settings").fetchall() == [("live",)]
     assert target.execute("SELECT id FROM templates").fetchall() == [(1,)]
     assert counts["people"] == 1
+
+
+# --- model cache ---
+
+@pytest.fixture
+def models(tmp_path, monkeypatch):
+    """llm.post with the cache on top of a fake network; returns (what reached it, switch to fresh)."""
+    calls = []
+
+    def post(url, key, body):
+        calls.append(body)
+        if "systemone" in url:
+            return {"answers": {"n": len(calls)}, "usage": {"input_tokens": 1_000_000}}
+        content = "" if body["messages"][0]["content"] == "mute" else f"answer {len(calls)}"
+        return {"choices": [{"message": {"content": content}}], "usage": {"cost": 0.5}}
+
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-secret")
+    monkeypatch.setitem(llm.meter, "cost", 0.0)
+
+    def install(fresh=False):
+        monkeypatch.setattr(llm, "post", post)
+        bench.cache_models(llm, tmp_path, fresh)
+
+    install()
+    return calls, install
+
+
+def test_model_hit_does_not_ask_and_costs_nothing(models, tmp_path):
+    calls, _ = models
+    assert [llm.chat("m", "p"), llm.chat("m", "p")] == ["answer 1", "answer 1"]
+    assert len(calls) == 1 and llm.meter["cost"] == 0.5
+    assert llm.chat("m", "another prompt") == "answer 2"  # changed input, a real request
+    for _ in range(2):  # Drex goes through the same door and is billed by its tokens
+        assert drex.system_one("nace-secret", "state", {})["answers"] == {"n": 3}
+    assert len(calls) == 3 and llm.meter["cost"] == pytest.approx(1.04)
+    assert not any("secret" in f.read_text() for f in tmp_path.iterdir())
+
+
+def test_an_empty_model_answer_is_not_cached(models):
+    calls, _ = models
+    llm.chat("m", "mute")
+    llm.chat("m", "mute")
+    assert len(calls) == 2
+
+
+def test_fresh_models_ask_again_and_leave_the_stored_answer(models):
+    calls, install = models
+    llm.chat("m", "p")
+    install(fresh=True)
+    assert [llm.chat("m", "p"), llm.chat("m", "p")] == ["answer 2", "answer 3"]
+    assert llm.meter["cost"] == 1.5
+    install()
+    assert llm.chat("m", "p") == "answer 1" and len(calls) == 3
+
+
+# --- GitHub as of the labeling day ---
+
+SHA, LAST = "a" * 40, "b" * 40
+UNTIL = "2026-12-08T23:59:59Z"
+
+
+@pytest.fixture
+def pinned(monkeypatch):
+    """github pinned to a lead with one signal link; `calls` is what the layer below was asked for."""
+    calls = []
+
+    def request(method, path, **kwargs):
+        calls.append((path, kwargs.get("params")))
+        if path == "/repos/o/empty/commits":
+            return answer(200, [])
+        return answer(200, [{"sha": LAST}] if path.endswith("/commits") else {})
+
+    monkeypatch.setattr(github, "request", request)
+    monkeypatch.setattr(github, "tarball", lambda name: calls.append(("TARBALL", name)))
+    signals = [{"url": f"https://github.com/O/R/blob/{SHA}/src/my%20file.py#L3", "updated_at": "2026-12-01"},
+               {"url": "https://github.com/o/other/blob/main/x.py", "updated_at": "2026-12-01"}]
+    lead = {"until": UNTIL, "shas": bench.signal_shas(signals), "unpinned": []}
+    bench.pin_github(github, lead)
+    return calls, lead
+
+
+def test_repository_content_is_read_at_the_commit_of_the_signal(pinned):
+    calls, lead = pinned
+    github.get("/repos/o/r/readme")
+    github.get("/repos/o/r/contents/src/my%20file.py")
+    github.get("/repos/o/r/git/trees/HEAD", {"recursive": 1})
+    github.tarball("o/r")
+    assert calls == [("/repos/o/r/readme", {"ref": SHA}), ("/repos/o/r/contents/src/my%20file.py", {"ref": SHA}),
+                     (f"/repos/o/r/git/trees/{SHA}", {"recursive": 1}), ("TARBALL", f"o/r/tarball/{SHA}#")]
+    assert lead["unpinned"] == []
+
+
+def test_each_file_gets_the_commit_of_its_own_signal():
+    shas = bench.signal_shas([{"url": f"https://github.com/o/r/blob/{SHA}/a.py", "updated_at": "2026-12-01"},
+                              {"url": f"https://github.com/o/r/blob/{LAST}/b.py", "updated_at": "2026-12-02"}])
+    assert (shas["o/r", "a.py"], shas["o/r", "b.py"], shas["o/r", None]) == (SHA, LAST, LAST)
+
+
+def test_without_a_signal_link_the_last_commit_of_that_day_is_used(pinned):
+    calls, lead = pinned
+    github.get("/repos/o/other/readme")
+    assert calls == [("/repos/o/other/commits", {"until": UNTIL, "per_page": 1}),
+                     ("/repos/o/other/readme", {"ref": LAST})]
+    assert lead["unpinned"] == []
+
+
+def test_commit_lists_end_on_that_day_and_one_commit_stays_as_it_is(pinned):
+    calls, lead = pinned
+    github.get("/repos/o/r/commits", {"author": "a", "per_page": 20})
+    github.get("/repos/o/r/commits", {"until": "2026-01-01T00:00:00Z"})
+    github.get(f"/repos/o/r/commits/{LAST}")
+    assert calls == [("/repos/o/r/commits", {"author": "a", "per_page": 20, "until": UNTIL}),
+                     ("/repos/o/r/commits", {"until": "2026-01-01T00:00:00Z"}),
+                     (f"/repos/o/r/commits/{LAST}", None)]
+    assert lead["unpinned"] == []
+
+
+def test_what_cannot_be_pinned_is_asked_as_is_and_marked(pinned):
+    calls, lead = pinned
+    paths = ["/users/a", "/users/a/orgs", "/repos/o/r", "/repos/o/r/contributors", "/repos/o/r/issues/1",
+             "/repos/o/r/pulls/1/commits", "/search/code"]
+    for path in paths:
+        github.get(path)
+    github.get("/repos/o/empty/readme")  # no commit that old
+    github.tarball("o/empty")
+    assert lead["unpinned"] == paths + ["/repos/o/empty/readme", "/repos/o/empty/tarball"]
+    assert ("TARBALL", "o/empty") in calls
+
+
+def test_the_pinned_tarball_name_reaches_the_right_url(monkeypatch):
+    asked = []
+
+    def handler(request):
+        asked.append(request.url.raw_path)
+        return httpx.Response(200, content=b"bytes")
+
+    client = httpx.Client(base_url="https://api.github.com", transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(github, "client", lambda: client)
+    monkeypatch.setattr(github, "tarball", github.tarball.__wrapped__)
+    bench.pin_github(github, {"until": UNTIL, "shas": {("o/r", None): SHA}, "unpinned": []})
+    assert github.tarball("o/r") == b"bytes"
+    assert asked == [f"/repos/o/r/tarball/{SHA}".encode()]
+
+
+# --- the path to the queue ---
+
+LINE = 'model = pick_label(["spam", "ham"])'
+
+
+@pytest.fixture
+def queue(tmp_path, monkeypatch):
+    """A lead that passed judge, with GitHub and the model answering from a record."""
+    import db
+
+    monkeypatch.setenv("OPENROUTER_API_KEY", "k")
+    recorded = {"commits": [], "quote": LINE}
+
+    def get(path, params=None, accept=None):
+        if path.endswith("/commits"):
+            return recorded["commits"]
+        return {"path": "app.py", "html_url": f"https://github.com/o/r/blob/{SHA}/app.py",
+                "content": base64.b64encode(LINE.encode()).decode()}
+
+    def post(url, key, body):
+        found = [{"source": "s1", "quote": recorded["quote"]}] if recorded["quote"] else []
+        return {"choices": [{"message": {"content": json.dumps({"evidence": found})}}]}
+
+    monkeypatch.setattr(github, "get", get)
+    monkeypatch.setattr(github, "tarball", lambda name: None)
+    monkeypatch.setattr(llm, "post", post)
+    conn = db.connect(f"file:{tmp_path / 'q.db'}")
+    signal = {"repo": "o/r", "login": "a", "kind": "code", "ref": "app.py", "snippet": LINE, "product": "drex",
+              "strength": "S", "url": f"https://github.com/o/r/blob/{SHA}/app.py", "updated_at": "2026-12-01"}
+    person = {"login": "a", "email": None, "company": None}
+    result = {"answers": {"product": {"choice": "drex", "probabilities": {"drex": 0.9}},
+                          "worth_contacting": {"noul": 0.9}, "uses_not_provides": {"noul": 0.9}}}
+
+    def walk():
+        return bench.lost_at(run, rules, conn, rules.load_config(), dict(person),
+                             {"full_name": "o/r", "stars": 10}, signal, [signal], result)
+
+    return recorded, person, walk
+
+
+def test_a_lead_without_an_email_is_lost_there(queue):
+    recorded, person, walk = queue
+    assert walk() == "no_email"
+    recorded["commits"] = [{"author": {"login": "a"}, "commit": {"author": {"email": "a@example.org"}}}]
+    assert walk() is None  # found in their commits, and there is a line to quote
+    person["email"] = "a@example.org"
+    recorded["commits"] = []
+    assert walk() is None
+
+
+def test_a_lead_without_a_line_to_quote_is_lost_at_evidence(queue):
+    recorded, person, walk = queue
+    person["email"], recorded["quote"] = "a@example.org", None
+    assert walk() == "no_evidence"
+    recorded["quote"] = "a line the model made up"
+    assert walk() == "no_evidence"
+
+
+def test_queue_metrics_and_losses_of_good_leads():
+    rows = [row(1, 1, True, "queue") | {"queued": True, "lost_at": None},
+            row(2, 1, True, "queue") | {"queued": False, "lost_at": "no_email"},
+            row(3, 0, True, "queue") | {"queued": False, "lost_at": "no_evidence"},
+            row(4, 1, False, "skipped") | {"queued": False, "lost_at": None}]
+    assert bench.metrics(rows)["all"]["right"] == 2
+    assert bench.metrics(bench.as_queue(rows))["all"]["right"] == 1
+    assert bench.losses(rows) == {"good": 3, "selected": 2, "queued": 1, "lost": {"no_email": 1}}
+
+
+# --- the labeling day ---
+
+def test_each_lead_gets_the_day_of_its_sample(tmp_path):
+    (tmp_path / "leads.json").write_text('[{"lead_id": 1}]')
+    (tmp_path / "leads3.json").write_text('[{"lead_id": 2}]')
+    (tmp_path / "new.json").write_text('[{"lead_id": 3}, {"lead_id": 1}]')
+    labels = [tmp_path / "labels.csv"]
+    assert bench.read_as_of(labels, []) == {1: "2026-12-08", 2: "2026-12-09"}
+    assert bench.read_as_of(labels, [f"{tmp_path / 'new.json'}=2026-12-12"]) == {
+        1: "2026-12-12", 2: "2026-12-09", 3: "2026-12-12"}
+    for bad in (f"{tmp_path / 'nothing.json'}=2026-12-12", f"{tmp_path / 'new.json'}=soon", "new.json"):
+        with pytest.raises(SystemExit):
+            bench.read_as_of(labels, [bad])

@@ -1,4 +1,4 @@
-import json
+import os
 import sqlite3
 import sys
 from pathlib import Path
@@ -64,14 +64,17 @@ def test_a_passing_failure_is_not_cached(cached):
     assert len(cached) == 2
 
 
-def test_tarball_cached_too_big_and_gone_as_well(cached):
+def test_tarball_cached_gone_as_well_but_not_a_failed_download(cached):
     assert [github.tarball("o/r"), github.tarball("o/r")] == [b"bytes", b"bytes"]
+    assert len(cached) == 1
+    # None means too big or just too slow this time: ask again
     assert [github.tarball("o/huge"), github.tarball("o/huge")] == [None, None]
+    assert len(cached) == 3
     for _ in range(2):
         with pytest.raises(httpx.HTTPStatusError) as raised:
             github.tarball("o/gone")
         assert github.is_gone(raised.value)
-    assert len(cached) == 3
+    assert len(cached) == 4
 
 
 def test_later_labels_file_wins_and_blank_label_is_ignored(tmp_path):
@@ -138,6 +141,64 @@ def test_reject_when_precision_drops():
              row(4, 0, True, "skipped")]
     accepted, checks = bench.verdict(BASE, worse, noise=0)
     assert not accepted and [ok for ok, _ in checks] == [False, False, False]
+
+
+def queued(good_passed, bad_passed):
+    return ([row(i, 1, i <= good_passed, "queue") for i in range(1, 12)]
+            + [row(100 + i, 0, i <= bad_passed, "queue") for i in range(1, 16)])
+
+
+def test_precision_may_drop_three_points_and_no_more():
+    base = queued(10, 10)  # 50%
+    assert bench.verdict(base, queued(11, 12), noise=0)[1][1][0]      # 47.8%
+    assert not bench.verdict(base, queued(11, 13), noise=0)[1][1][0]  # 45.8%
+
+
+def test_reject_a_variant_that_fails_on_leads_the_baseline_judged():
+    new = [row(1, 1, True, "queue", error="KeyError"), row(2, 0, False, "queue"), row(3, 1, True, "skipped"),
+           row(4, 0, False, "skipped")]
+    accepted, checks = bench.verdict(BASE, new, noise=0)
+    assert not accepted and "failed" in checks[-1][1]
+
+
+def test_a_run_only_sees_a_copy_of_the_database(tmp_path, monkeypatch):
+    import db
+    import run
+
+    base = tmp_path / "base.db"
+    conn = db.connect(f"file:{base}")
+    conn.execute("INSERT INTO repos (full_name, stars) VALUES ('o/r', 1)")
+    conn.execute("INSERT INTO people (login) VALUES ('a')")
+    conn.execute("INSERT INTO leads (id, token, login, repo) VALUES (1, 't', 'a', 'o/r')")
+    for ref, strength in (("weak", "W"), ("strong", "S")):
+        conn.execute("INSERT INTO signals (repo, login, product, strength, kind, ref) VALUES"
+                     " ('o/r', 'a', 'drex', ?, 'issue', ?)", (strength, ref))
+    conn.commit()
+    conn.close()
+    before = base.read_bytes()
+    seen = {}
+
+    def judge(cfg, login, person, repo, signals, requested, now):
+        seen.update(url=os.environ["DATABASE_URL"], token=os.environ.get("DATABASE_AUTH_TOKEN"),
+                    first=signals[0]["ref"])
+        writer = db.connect()  # what a careless variant would do
+        writer.execute("DELETE FROM leads")
+        writer.commit()
+        return {"skip_reason": "inactive"}, None, False
+
+    monkeypatch.setenv("DATABASE_URL", "libsql://production")
+    monkeypatch.setenv("DATABASE_AUTH_TOKEN", "secret")
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    monkeypatch.setattr(github, "request", github.request)  # evaluate() wraps them, put them back afterwards
+    monkeypatch.setattr(github, "tarball", github.tarball)
+    monkeypatch.setattr(run, "judge", judge)
+    rows, missing, _ = bench.evaluate(bench.ROOT, {1: ("a", 1), 7: ("nobody", 0)}, {1: "queue"}, base,
+                                      tmp_path / "cache")
+    assert seen["url"].startswith("file:") and seen["url"] != f"file:{base}"
+    assert seen["token"] is None and seen["first"] == "strong"
+    assert base.read_bytes() == before
+    assert [(r["lead_id"], r["skip_reason"], r["error"]) for r in rows] == [(1, "inactive", None)]
+    assert missing == [{"lead_id": 7, "login": "nobody"}]
 
 
 def test_copy_takes_every_row_and_drops_the_seeded_ones(tmp_path):

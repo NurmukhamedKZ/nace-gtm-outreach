@@ -50,7 +50,8 @@ def cache_github(github, folder):
         return folder / hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()
 
     def save(file, data):
-        part = file.with_suffix(".part")  # an interrupted run must not leave half an answer
+        # an interrupted run must not leave half an answer; two runs side by side each write their own
+        part = file.with_suffix(f".{os.getpid()}.part")
         part.write_bytes(data)
         part.replace(file)
 
@@ -81,14 +82,17 @@ def cache_github(github, folder):
         gone = file.with_suffix(".gone")
         if gone.exists():
             reply("GET", f"/repos/{full_name}/tarball", int(gone.read_text()))
-        if not file.exists():
-            try:
-                save(file, real_tarball(full_name) or b"")  # empty: too big to download
-            except Exception as error:
-                if github.is_gone(error):
-                    save(gone, str(error.response.status_code).encode())
-                raise
-        return file.read_bytes() or None
+        if file.exists():
+            return file.read_bytes()
+        try:
+            data = real_tarball(full_name)
+        except Exception as error:
+            if github.is_gone(error):
+                save(gone, str(error.response.status_code).encode())
+            raise
+        if data:  # None is "too big" or "too slow today": not an answer to keep
+            save(file, data)
+        return data
 
     github.request, github.tarball = request, tarball
 
@@ -184,6 +188,8 @@ def verdict(base, new, noise):
         return False, [(False, "no leads of the weighted sample in both runs")]
     fixed, broken = changes(base, new)
     net = len(fixed) - len(broken)
+    judged = {r["lead_id"] for r in base if not r.get("error")}
+    lost = sum(1 for r in new if r.get("error") and r["lead_id"] in judged)
     checks = [
         (after["recall"] > before["recall"],
          f"weighted recall {before['recall']:.1%} -> {after['recall']:.1%} (must go up)"),
@@ -191,6 +197,8 @@ def verdict(base, new, noise):
          f"weighted precision {before['precision']:.1%} -> {after['precision']:.1%} (may drop 3 points at most)"),
         (net >= 2 * noise,
          f"fixed {len(fixed)} - broken {len(broken)} = {net} (needs 2 x noise = {2 * noise})")]
+    if lost:  # they are in no metric above: a variant must not gain by crashing on the hard ones
+        checks.append((False, f"{lost} leads judged by the baseline failed in this run, run it again"))
     return all(ok for ok, _ in checks), checks
 
 
@@ -198,23 +206,23 @@ def verdict(base, new, noise):
 
 def evaluate(code, labels, stratum, base_db, cache):
     """Judge every labeled lead with the code in `code`, on a throwaway copy of the database."""
-    sys.path.insert(0, str(code / "pipeline"))
-    import db
-    import github
-    import llm
-    import rules
-    import run
-
-    cache_github(github, cache)
     # the age filters see the day of the copy, so that a run next week decides the same
     now = datetime.fromtimestamp(base_db.stat().st_mtime, timezone.utc)
     rows, missing, failed_in_a_row = [], [], 0
     with tempfile.TemporaryDirectory() as tmp:
         copy = Path(tmp) / "run.db"
         shutil.copy(base_db, copy)
-        # whatever the variant connects to, it is the copy: .env points at production
+        # whatever the variant connects to, even on import, it is the copy: .env points at production
         os.environ["DATABASE_URL"] = f"file:{copy}"
         os.environ.pop("DATABASE_AUTH_TOKEN", None)
+        sys.path.insert(0, str(code / "pipeline"))
+        import db
+        import github
+        import llm
+        import rules
+        import run
+
+        cache_github(github, cache)
         conn = db.connect(f"file:{copy}")
         cfg = rules.load_config()
         people = run.signals_by_login(conn, cfg)
@@ -319,6 +327,8 @@ def main(argv=None):
         a, b = (load_run(x)["leads"] for x in args.noise)
         noisy = differing(a, b)
     if not args.code:
+        if args.baseline:
+            parser.error("--baseline compares the run being made: it needs --code")
         if noisy is None:
             parser.error("give --code to run a variant, or --noise to compare two runs")
         print(f"noise: {len(noisy)} of {len(paired(a, b))} leads decided differently")
@@ -337,15 +347,17 @@ def main(argv=None):
         sys.exit(f"{code} has no pipeline/run.py")
     baseline = args.baseline and load_run(args.baseline)  # before spending anything
     labels = read_labels(args.labels)
+    if not args.key.is_file():
+        sys.exit(f"{args.key} is missing: copy private/key3.json there")
     stratum = {int(k): v for k, v in json.loads(args.key.read_text()).items()}
     load_env()
     if not os.environ.get("NACE_API_KEY"):
         sys.exit("NACE_API_KEY is not set: without it the pipeline scores with Haiku, on another budget")
 
+    commit = subprocess.run(["git", "-C", str(code), "describe", "--always", "--dirty"],  # before: it may move
+                            capture_output=True, text=True).stdout.strip()
     started = time.monotonic()
     rows, missing, cost = evaluate(code, labels, stratum, base_db, EVAL_DIR / "cache")
-    commit = subprocess.run(["git", "-C", str(code), "describe", "--always", "--dirty"],
-                            capture_output=True, text=True).stdout.strip()
     judged = [r for r in rows if not r["error"]]
     result = {"name": args.name, "code": str(code), "commit": commit, "labels": [str(p) for p in args.labels],
               "cost_usd": cost, "seconds": time.monotonic() - started, "metrics": metrics(rows),

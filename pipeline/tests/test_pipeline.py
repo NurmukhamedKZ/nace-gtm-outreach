@@ -203,10 +203,13 @@ def test_unknown_choice_is_rejected():
 
 def test_haiku_fallback_has_the_same_shape(monkeypatch):
     monkeypatch.delenv("NACE_API_KEY", raising=False)
-    monkeypatch.setattr(llm, "chat", lambda model, prompt: json.dumps({
+    prompts = []
+    monkeypatch.setattr(llm, "chat", lambda model, prompt: prompts.append(prompt) or json.dumps({
         "product": {"choice": "docs", "probabilities": {"docs": 0.8}}, "worth_contacting": {"noul": 0.5},
-        "uses_not_provides": {"noul": 1}}))
+        "uses_not_provides": {"noul": 1}, "is_library": {"noul": 0.2}}))
     result = drex.ask("state")
+    assert len(prompts) == 2 and drex.LIBRARY["is_library"]["instructions"] in prompts[1]
+    assert result["answers"]["is_library"] == {"noul": 0.2}
     assert result["source"] == "haiku-fallback"
     assert result["answers"]["product"]["confidence"] == 0.8
     assert drex.fit(result) == pytest.approx(0.4)

@@ -244,3 +244,19 @@ def test_the_draft_does_not_call_the_repository_theirs():
     signal = {"repo": "acme/gw", "kind": "dependency", "url": "u"}
     assert 'never "your code"' in run.authorship_note("dana", [signal], [{"id": "e1"}])
     assert run.authorship_note("acme", [signal], [{"id": "e1"}]) == ""
+
+
+def test_the_email_is_the_line_authors_own_from_the_repository_of_the_signal(conn, monkeypatch):
+    asked = []
+
+    def get(path, params=None, accept=None):
+        asked.append((path, params["author"]))
+        return [{"author": {"login": "bob"}, "commit": {"author": {"email": "bob@bob.dev"}}},
+                {"author": {"login": "Dana"}, "commit": {"author": {"email": "1+dana@users.noreply.github.com"}}},
+                {"author": {"login": "Dana"}, "commit": {"author": {"email": "dana@dana.dev"}}}]
+
+    monkeypatch.setattr(github, "get", get)
+    person = {"login": "dana", "company": None}
+    assert run.commit_email(conn, person, [{"repo": "acme/gw", "kind": "dependency", "ref": "requirements.txt"}]) \
+        == "dana@dana.dev"
+    assert asked == [("/repos/acme/gw/commits", "dana")]

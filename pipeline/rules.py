@@ -205,6 +205,10 @@ def code_queries(cfg):
             queries += [(f'"{package}" filename:{m}', "S", package) for m in manifests]
         for pattern in spec.get("medium", []):
             words = re.sub(r"[^\w.\- ]+", " ", pattern).strip()  # code search ignores punctuation anyway
+            if paired := cfg["searched_with"].get(pattern):
+                terms = " ".join(f'"{term}"' for term in (words, paired.get("also")) if term)
+                queries.append((f"{terms} language:{paired['language']}", "M", pattern))
+                continue
             languages = [" language:python", " language:typescript"] if pattern in cfg["code_only"] else [""]
             queries += [(f'"{words}"{language}', "M", pattern) for language in languages]
         queries += [(f"{'path' if '/' in p else 'filename'}:{p}", "files", p) for p in spec.get("files", [])]

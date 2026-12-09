@@ -340,3 +340,34 @@ def test_the_commit_that_made_the_lead_is_read_even_when_newer_ones_hide_it(monk
     assert [c["message"] for c in own_commits("alice/gw", "alice", "abc123")][:2] == ["work abc123", "work ffff0"]
     assert len(own_commits("alice/gw", "alice", "abc123")) == 5
     assert asked.count("/repos/alice/gw/commits/ffff0") == 1             # the latest ones are not fetched twice
+
+
+# --- structured output with a fixed set of choices ---
+
+CHOICE = [
+    ("app/route.py", "    .with_structured_output(RouteDecision)", ".with_structured_output(",
+     '".with_structured_output" "Literal" language:python'),
+    ("src/router.ts", '    .withStructuredOutput(z.object({ route: z.enum(["ask", "jury"]) }))', ".withStructuredOutput(",
+     '".withStructuredOutput" "z.enum" language:typescript'),
+    ("app/actions.ts", "    const { object } = await generateObject({", "await generateObject(",
+     '"await generateObject" "z.enum" language:typescript'),
+    ("src/decide.ts", "    output: Output.choice({ options: Object.keys(options) }),", "Output.choice(",
+     '"Output.choice" language:typescript'),
+]
+
+
+@pytest.mark.parametrize("path,line,pattern,query", CHOICE)
+def test_output_limited_to_choices_is_a_signal(path, line, pattern, query):
+    assert rules.match_line(CFG, path, line) == ("M", "drex", pattern)
+    assert [q["q"] for q in rules.code_queries(CFG) if q["pattern"] == pattern] == [query]
+
+
+@pytest.mark.parametrize("path,line", [
+    ("llm.py", "    def with_structured_output(self, schema, **kwargs):"),     # a wrapper, not a use
+    ("src/output.ts", "export function withStructuredOutput(result: CallToolResult) {"),
+    ("src/zod.ts", "function generateObject(zodObject: ZodObject): string {"),
+    ("env.ts", '    NODE_ENV: z.enum(["development", "production", "test"]),'),
+    ("README.md", "const { object } = await generateObject({"),
+])
+def test_what_only_looks_like_a_choice_is_no_signal(path, line):
+    assert rules.match_line(CFG, path, line) is None

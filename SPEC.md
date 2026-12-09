@@ -59,6 +59,7 @@ scripts/local-cron.sh
    - Срабатывание отрицательных сигналов: `tutorial|course|homework|awesome-|example|demo`, репо Nace и конкурентов, сами пакеты-источники. Файлы из `reports/`, `benchmarks/`, `fixtures/`, `testdata/`, `vendor/`, `node_modules/` и тесты сигналов не дают.
    - На трёх стартовых репо пропускаются мейнтейнеры и сотрудники вендора (`vendor_staff`).
    - Убираем ботов (`[bot]`, dependabot), всё из suppression и всех, с кем был контакт за последние 90 дней.
+   - Пропускаем проекты, которые сами говорят, что работают без облака (`local_only`): темы репозитория и первые 2500 знаков README (local-first, fully local, offline). Не действует для репозитория, выбранного командой. Качество не измерено.
 3. **enrich**: профиль (`company`, `email`, `blog`, followers). Компанию восстанавливаем так: `company`, затем домен из корпоративного email, затем публичные организации. Email коммита достаём через `.patch` и только для лидов, прошедших скоринг. Адреса `@users.noreply.github.com` отбрасываем.
 4. **score**: `score = signal_sum × drex_fit × freshness × reach`
    - `signal_sum`: S=1.0, M=0.6, W=0.3, суммируются по всем сигналам лида.

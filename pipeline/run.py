@@ -783,6 +783,8 @@ def pipeline(conn, args, stats):
         found.seed()
     if args.only in (None, "code"):
         found.code(args.max_queries)
+    if args.only in (None, "commits"):
+        found.commits()
     if args.only in (None, "stars"):
         found.stars()
     stats["errors"] += found.errors
@@ -1113,7 +1115,7 @@ def main(argv=None):
     target.add_argument("--roles", action="store_true", help="add contributor ranks to the queued leads")
     target.add_argument("--redraft", action="store_true", help="write the queued letters again")
     parser.add_argument("--max-queries", type=int, default=20, help="code search queries per run")
-    parser.add_argument("--only", choices=["seed", "code", "stars"])
+    parser.add_argument("--only", choices=["seed", "code", "commits", "stars"])
     parser.add_argument("--no-llm", action="store_true", help="no model calls, leads stay 'new'")
     args = parser.parse_args(argv)
 

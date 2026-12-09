@@ -65,3 +65,99 @@ def test_pain_in_code_is_a_signal(path, line, pattern):
 ])
 def test_what_only_looks_like_pain_is_no_signal(path, line):
     assert rules.match_line(CFG, path, line) is None
+
+
+# --- pain in commits ---
+
+def found_commit(full_name="alice/gw", login="alice", message="Retry when the LLM returns invalid JSON", **repository):
+    """One item as /search/commits answers it (recorded shape, made-up names)."""
+    return {"sha": "abc123", "html_url": f"https://github.com/{full_name}/commit/abc123",
+            "author": login and {"login": login, "type": "Bot" if login.endswith("[bot]") else "User"},
+            "repository": {"full_name": full_name, "fork": False, "private": False} | repository,
+            "commit": {"message": f"{message}\n\nThe parser fell over.",
+                       "committer": {"date": "2026-12-09T05:27:16.000+07:00"}},
+            "parents": [{}]}
+
+
+class CommitHub:
+    def __init__(self, monkeypatch, items, files=("README.md", "app/parse.py"), description="gateway"):
+        self.asked, self.paths, self.items, self.files, self.description = [], [], items, files, description
+        monkeypatch.setattr(github, "search_commits", self.search)
+        monkeypatch.setattr(github, "get", self.get)
+
+    def search(self, query):
+        self.asked.append(query)
+        return self.items if query.startswith('"invalid JSON"') else []
+
+    def get(self, path, params=None, accept=None):
+        self.paths.append(path)
+        parts = path.strip("/").split("/")
+        full_name = "/".join(parts[1:3])
+        if parts[3:] == ["contributors"]:
+            return [{"login": "carol", "type": "User"}, {"login": "Dan", "type": "User"}]
+        if parts[3:] == ["commits", "abc123"]:
+            return {"html_url": f"https://github.com/{full_name}/commit/abc123",
+                    "commit": {"committer": {"date": "2026-12-08T22:27:16Z"}},
+                    "files": [{"filename": f, "status": "modified", "patch": "@@ -1,2 +7,3 @@\n ctx\n+retry(parse)"}
+                              for f in self.files]}
+        if len(parts) == 3:
+            return {"full_name": full_name, "description": self.description, "stargazers_count": 3, "fork": False,
+                    "archived": False, "pushed_at": rules.iso(rules.now_utc()), "owner": {"type": "User"}}
+        raise AssertionError(path)
+
+
+def signals(conn):
+    return [dict(r) for r in conn.execute("SELECT * FROM signals ORDER BY id")]
+
+
+def test_a_commit_about_the_pain_makes_its_author_a_lead(conn, monkeypatch):
+    hub = CommitHub(monkeypatch, [found_commit()])
+    found = Discover(conn, CFG)
+    found.commits()
+    [signal] = signals(conn)
+    assert (signal["login"], signal["repo"], signal["kind"], signal["ref"]) == ("alice", "alice/gw", "contributor", "alice")
+    assert (signal["strength"], signal["product"]) == ("M", "drex")
+    assert signal["url"].startswith("https://github.com/alice/gw/commit/abc123#diff-")
+    assert signal["url"].endswith("R8")
+    assert signal["snippet"] == "app/parse.py:8\ncommit: Retry when the LLM returns invalid JSON"
+    assert signal["updated_at"] == "2026-12-08T22:27:16Z"
+    assert rules.from_commit(signal) and rules.still_a_signal(CFG, signal)
+    assert found.dirty == {"alice"} and not found.errors
+    phrases = [p for spec in CFG["products"].values() for p in spec.get("commits", [])]
+    assert len(hub.asked) == len(phrases) == 5
+    assert all(" merge:false committer-date:" in q and ".." in q for q in hub.asked)
+
+
+def test_a_known_author_is_not_looked_at_again(conn, monkeypatch):
+    hub = CommitHub(monkeypatch, [found_commit()])
+    Discover(conn, CFG).commits()
+    hub.paths.clear()
+    newer = found_commit(message="LLM sent invalid JSON again")
+    newer["sha"] = "def456"
+    hub.items = [newer]
+    found = Discover(conn, CFG)
+    found.commits()
+    assert not hub.paths and not found.dirty and len(signals(conn)) == 1
+
+
+@pytest.mark.parametrize("login,leads", [("dan", ["dan"]), ("mallory", [])])
+def test_in_somebody_elses_repository_only_a_contributor_counts(conn, monkeypatch, login, leads):
+    CommitHub(monkeypatch, [found_commit("acme/gw", login)])
+    Discover(conn, CFG).commits()
+    assert [s["login"] for s in signals(conn)] == leads
+
+
+@pytest.mark.parametrize("item,options", [
+    (found_commit(fork=True), {}),
+    (found_commit(login="dependabot[bot]"), {}),
+    (found_commit(login="claude"), {}),
+    (found_commit(login=None), {}),                              # the email belongs to no account
+    (found_commit(message='Revert "Retry on invalid JSON"'), {}),
+    (found_commit(), {"description": "an LLM tutorial"}),        # rules.repo_blocked
+    (found_commit(), {"files": ("README.md", "tests/test_parse.py")}),  # no code of the app in it
+])
+def test_commits_that_make_no_lead(conn, monkeypatch, item, options):
+    CommitHub(monkeypatch, [item], **options)
+    found = Discover(conn, CFG)
+    found.commits()
+    assert signals(conn) == [] and not found.errors

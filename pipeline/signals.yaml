@@ -45,10 +45,13 @@ products:
              reply with only, respond with exactly one of, reply with exactly one of]
     weak: [inconsistent labels, failed to parse JSON, Jev, TypeSafe, judge is expensive,
            jailbreak, moderation latency, agent picks wrong tool]
+    # commit messages that show the pain, searched over the last 60 days; the author is the lead
+    commits: ['"invalid JSON" LLM', '"classification prompt"']
   router:
     strong: [litellm, routellm, notdiamond, semantic-router, portkey-ai]
     medium: ['Router(', fallbacks=, except RateLimitError, 'model="gpt-', 'model="claude-']
     weak: [rate limit, too expensive, latency, provider outage]
+    commits: ['"fallback model"', '"cheaper model"', '"LLM retry"']
     stargazers_of: [lm-sys/RouteLLM, aurelio-labs/semantic-router]
   browser:
     strong: [browser-use, '@browserbasehq/stagehand', skyvern, agentql, browserbase, '@playwright/mcp']

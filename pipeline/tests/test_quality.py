@@ -555,3 +555,16 @@ def test_database_select_is_not_a_choice_signal():
     for line in ('query := db.WithContext(ctx).Select("id")', "const rows = await supabase.from('t').select()",
                  "stmt = select(User).where(User.id == 1)"):
         assert not rules.match_line(cfg, "internal/dao/file.go", line), line
+
+
+@pytest.mark.parametrize("topics,readme,expected", [
+    (["local-first"], "", True),
+    ([], "# notes\n100% local assistant, your notes never leave your machine.", True),
+    ([], "Works offline, no cloud needed.", True),
+    ([], "# api\nRun locally with docker compose, then call the hosted API.", False),  # a setup step, not the pitch
+    ([], "x" * 3000 + " fully local", False),  # only the opening of the README counts
+    (["llm", "agents"], "An agent that triages issues with a cloud model.", False),
+    (None, None, False),
+])
+def test_local_only_projects_are_not_offered_a_cloud_api(topics, readme, expected):
+    assert rules.local_only(topics, readme) is expected

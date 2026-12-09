@@ -599,6 +599,8 @@ def judge(cfg, login, person, repo, signals, requested, now):
         if not github.is_gone(error):
             raise
         return {"skip_reason": "gone"}, None, False
+    if not requested and rules.local_only(topics, readme):  # a requested repository is the team's call
+        return {"skip_reason": "local_only"}, None, False
     state = drex_state(repo, signals, topics, readme)
     committed = next((s for s in signals if rules.from_commit(s)), None)
     commits = committed and own_commits(committed["repo"], login)

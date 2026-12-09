@@ -222,3 +222,73 @@ def test_a_model_asking_to_wait_an_hour_gets_a_minute(monkeypatch, header):
     with pytest.raises(RuntimeError):
         llm.post("https://x", "k", {})
     assert slept == [60, 60, 60]
+
+
+# --- the dossier as evidence ---
+
+EVIDENCE = {"id": "e1", "file": "app/judge.py", "line": 8, "quote": CALL,
+            "url": "https://github.com/alice/gw/blob/s/app/judge.py#L8", "why_relevant": "which queue",
+            "repo": "alice/gw"}
+OLD = [{"id": "e1", "quote": "found the old way"}]
+
+
+@pytest.fixture
+def old_way(monkeypatch):
+    """extract_evidence's own search, replaced: records that it was used."""
+    used = []
+    monkeypatch.setattr(run, "usage_sources", lambda cfg, signals: [])
+    monkeypatch.setattr(run, "sources_for", lambda cfg, signals: [])
+    monkeypatch.setattr(run, "quoted_lines", lambda product, sources, plug_in=False: used.append(product) or OLD)
+    return used
+
+
+def test_the_dossiers_quotes_are_the_evidence(monkeypatch, archive, old_way):
+    Model(monkeypatch)
+    assert run.extract_evidence(CFG, "drex", [signal()]) == [EVIDENCE]
+
+
+@pytest.mark.parametrize("answer", [
+    ANSWER | {"product": "router"},  # read for another product: its lines show another problem
+    ANSWER | {"decisions": []},
+    ANSWER | {"decisions": [{"file": "app/judge.py", "quote": "from litellm import completion"},
+                            {"file": "app/judge.py", "quote": "def triage(mail):"}]},  # nothing is decided there
+])
+def test_the_old_search_when_the_dossier_has_no_line_for_this_product(monkeypatch, archive, old_way, answer):
+    Model(monkeypatch, answer=answer)
+    assert run.extract_evidence(CFG, "drex", [signal()]) == OLD and old_way
+
+
+def test_the_old_search_when_the_model_is_down(monkeypatch, archive, old_way):
+    def down(model, prompt):
+        raise llm.Fatal("402")
+
+    monkeypatch.setattr(llm, "chat", down)
+    assert run.extract_evidence(CFG, "drex", [signal()]) == OLD
+
+
+COMMIT = signal("contributor", ref="alice") | {"url": "https://github.com/alice/gw/commit/abc#diff-1R1"}
+
+
+@pytest.mark.parametrize("signals,plug_in", [
+    ([signal("pr", ref="#5")], False), ([signal("issue", ref="#5")], False),
+    ([COMMIT], False), ([signal(), COMMIT], False),  # their own lines are quoted, not the repository's
+    ([signal()], True),  # where an engine is plugged in is another question
+])
+def test_the_dossier_is_not_quoted_where_the_repositorys_files_are_not(monkeypatch, old_way, signals, plug_in):
+    monkeypatch.setattr(run, "dossier_of", lambda *a: pytest.fail("not their lines"))
+    assert run.extract_evidence(CFG, "drex", signals, plug_in) == OLD
+
+
+@pytest.mark.parametrize("part", ["litellm import completion", "triage(mail):"])
+def test_a_piece_of_an_import_or_a_def_is_no_evidence_either(monkeypatch, archive, old_way, part):
+    Model(monkeypatch, answer=ANSWER | {"decisions": [{"file": "app/judge.py", "quote": part}]})
+    assert run.extract_evidence(CFG, "drex", [signal()]) == OLD
+
+
+def test_three_lines_of_evidence_at_most(monkeypatch, archive, old_way):
+    code = "".join(f"answer_{n} = model.decide(x)\n" for n in range(5))
+    blob = tar_of({"README.md": README, "app/judge.py": code})
+    monkeypatch.setattr(github, "tarball", lambda name: blob)
+    Model(monkeypatch, answer=ANSWER | {"decisions": [
+        {"file": "app/judge.py", "quote": f"answer_{n} = model.decide(x)"} for n in range(5)]})
+    assert [e["id"] for e in run.extract_evidence(CFG, "drex", [signal()])] == ["e1", "e2", "e3"]

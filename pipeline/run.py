@@ -317,18 +317,22 @@ def code_context(cfg, full_name, signals):
     return sources
 
 
-def usage_sources(cfg, signals):
-    """Where the repository of the best signal (first in `signals`) uses what was found. [] on any trouble: the
-    signals' own sources then serve as before. A diff or an issue is the author's own text and stays the source,
-    and so do their commits: other files of the repository are not theirs."""
+def quotable(signals):
+    """The signals in the best one's (first in `signals`) repository, if its files may be quoted. [] for a diff or
+    an issue, which is the author's own text, and for their commits: other files of the repository are not theirs."""
     if not signals or signals[0]["kind"] in ("pr", "issue") or any(map(rules.from_commit, signals)):
         return []
-    full_name = signals[0]["repo"]
-    mine = [s for s in signals if s["repo"] == full_name and s["kind"] in FILE_KINDS]
+    return [s for s in signals if s["repo"] == signals[0]["repo"] and s["kind"] in FILE_KINDS]
+
+
+def usage_sources(cfg, signals):
+    """Where the repository of the best signal uses what was found. [] on any trouble: the signals' own sources then
+    serve as before."""
+    mine = quotable(signals)
     if not mine:
         return []
     try:
-        return code_context(cfg, full_name, mine)
+        return code_context(cfg, mine[0]["repo"], mine)
     except Exception as error:  # too big, gone, rate limit, broken archive: never a reason to lose the lead
         log.info("no code context: %s", rules.describe(error))
         return []
@@ -359,11 +363,35 @@ def dossier_of(cfg, full_name, signals):
         return None
 
 
+# a line that only brings something in or opens a function: nothing is decided there
+NOT_A_DECISION = re.compile(r"\s*(?:import\b|from\s+[\w.]+\s+import\b"
+                            r"|(?:(?:export|default|async|public|private|protected|static)\s+)*(?:def|function|func|fn)\b"
+                            r"|(?:(?:public|private|protected|static|async)\s+)+\w+\([^=]*\)\s*(?::[^=]*)?\{\s*$)")
+
+
+def dossier_evidence(cfg, product, signals):
+    """The lines the dossier quotes as places where a model decides, if it read the repository as one for this
+    product. [] otherwise."""
+    mine = quotable(signals)
+    found = mine and dossier_of(cfg, mine[0]["repo"], signals)
+    if not found or found["product"] != product:
+        return []
+    full_name = mine[0]["repo"]
+    # judged by the whole line: a piece of an import looks like anything
+    lines = [d for d in found["decisions"]
+             if not (rules.is_declaration(d["source"]) or NOT_A_DECISION.match(d["source"]))]
+    return [{"id": f"e{n}", "file": d["file"], "line": d["line"], "quote": d["quote"],
+             "url": f"https://github.com/{full_name}/blob/{found['sha']}/{quote(d['file'])}#L{d['line']}",
+             "why_relevant": d["decides"], "repo": full_name} for n, d in enumerate(lines[:3], 1)]
+
+
 def extract_evidence(cfg, product, signals, plug_in=False):
     """Lines showing the problem; with `plug_in`, lines showing where an engine for it is plugged in."""
     committed = {s["repo"] for s in signals if rules.from_commit(s)}
     # where we have their commits, a file they merely touched last is no longer taken for their code
     signals = [s for s in signals if not (s["kind"] in ("code", "dependency") and s["repo"] in committed)]
+    if not plug_in and (found := dossier_evidence(cfg, product, signals)):
+        return found
     # the places that use the thing first, the signals' own sources if that gives nothing
     try:
         found = quoted_lines(product, usage_sources(cfg, signals), plug_in)
@@ -1153,6 +1181,7 @@ def main(argv=None):
 
     conn = db.connect()
     CONTRIBUTORS.clear()
+    DOSSIERS.clear()
     own_commits.cache_clear()
     if args.roles:
         roles(conn)  # no models: not a pipeline run

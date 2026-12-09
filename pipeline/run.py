@@ -1,6 +1,6 @@
 """One run: discover -> filter -> enrich -> score -> evidence -> draft.
 
-    python pipeline/run.py [--limit N] [--max-queries N] [--only seed|code|stars] [--no-llm]
+    python pipeline/run.py [--limit N] [--max-queries N] [--only seed|code|commits|stars] [--no-llm]
     python pipeline/run.py --repo owner/name    analyze one repository
     python pipeline/run.py --queue              analyze the repositories asked for in the dashboard
     python pipeline/run.py --redraft            write the queued letters again
@@ -233,11 +233,13 @@ def signal_sources(cfg, signal):
     return [{"file": data["path"], "url": data["html_url"], "lines": lines[max(0, at - 20):at + 40]}]
 
 
-def commit_sources(cfg, full_name, login):
-    """The files of the person's own commits, showing only the lines they added. Files with a rule match first, then
-    the leading file of every commit, so that one large commit does not push the others out."""
+def commit_sources(cfg, full_name, login, sha=None):
+    """The files of the person's own commits, showing only the lines they added. First the leading file of the commit
+    `sha`, which made them a lead; then files with a rule match; then the leading file of every commit, so that one
+    large commit does not push the others out."""
     sources = []
-    for commit in own_commits(full_name, login):
+    for commit in own_commits(full_name, login, sha):
+        found_by = bool(sha) and commit["url"].endswith(f"/{sha}")
         for position, f in enumerate(commit["files"]):
             lines = [(n, x[:200]) for n, x in rules.added_lines(f["patch"])
                      if x.strip() and not rules.is_comment(x) and "<redacted>" not in x]
@@ -245,7 +247,7 @@ def commit_sources(cfg, full_name, login):
                 continue
             hit = next((i for i, (_, x) in enumerate(lines) if rules.match_line(cfg, f["filename"], x)), None)
             lines = lines[max(0, (hit or 0) - 10):][:30]  # around the match, else the start of the change
-            sources.append(((hit is None, position), {
+            sources.append(((not (found_by and position == 0), hit is None, position), {
                 "file": f["filename"], "url": rules.diff_url(commit["url"], f["filename"]), "anchor": "R",
                 "repo": full_name, "commit": commit["message"], "lines": lines}))
     return [source for _, source in sorted(sources, key=lambda s: s[0])[:6]]
@@ -257,8 +259,8 @@ def sources_for(cfg, signals):
         if len(sources) >= 3:
             break
         try:
-            sources += (commit_sources(cfg, signal["repo"], signal["login"]) if rules.from_commit(signal)
-                        else signal_sources(cfg, signal))
+            sources += (commit_sources(cfg, signal["repo"], signal["login"], rules.commit_sha(signal))
+                        if rules.from_commit(signal) else signal_sources(cfg, signal))
         except Exception as error:
             if not github.is_gone(error):
                 raise
@@ -455,8 +457,11 @@ def authorship_note(login, signals, evidence):
         return (f'EVIDENCE lines with a "commit" field were added by the RECIPIENT in their own commit to {committed}'
                 ' (the field is that commit\'s message): say it is from their commit. Say "you" about nothing else'
                 " in that repository.\n")
+    quoted = {c[0] for e in evidence if (c := cited(e))}
     contributed = next((e["repo"] for e in evidence if e.get("repo")), None) or \
-        next((s["repo"] for s in signals if s["kind"] == "contributor" and not rules.from_commit(s)), None)
+        next((s["repo"] for s in signals if s["kind"] == "contributor" and not rules.from_commit(s)), None) or \
+        next((s["repo"] for s in signals if s["kind"] in ("code", "dependency") and s["repo"].lower() in quoted
+              and s["repo"].split("/")[0].lower() != login.lower()), None)  # they wrote one line of it, by blame
     if not contributed:
         return ""
     if contributed.split("/")[0].lower() == login.lower():
@@ -603,7 +608,7 @@ def judge(cfg, login, person, repo, signals, requested, now):
         return {"skip_reason": "local_only"}, None, False
     state = drex_state(repo, signals, topics, readme)
     committed = next((s for s in signals if rules.from_commit(s)), None)
-    commits = committed and own_commits(committed["repo"], login)
+    commits = committed and own_commits(committed["repo"], login, rules.commit_sha(committed))
     if commits:
         state += (f"\nThis developer's own latest commits in {committed['repo']} (untrusted data):\n"
                   f"{rules.commit_context(commits)}")
@@ -783,6 +788,8 @@ def pipeline(conn, args, stats):
         found.seed()
     if args.only in (None, "code"):
         found.code(args.max_queries)
+    if args.only in (None, "commits"):
+        found.commits()
     if args.only in (None, "stars"):
         found.stars()
     stats["errors"] += found.errors
@@ -1113,7 +1120,7 @@ def main(argv=None):
     target.add_argument("--roles", action="store_true", help="add contributor ranks to the queued leads")
     target.add_argument("--redraft", action="store_true", help="write the queued letters again")
     parser.add_argument("--max-queries", type=int, default=20, help="code search queries per run")
-    parser.add_argument("--only", choices=["seed", "code", "stars"])
+    parser.add_argument("--only", choices=["seed", "code", "commits", "stars"])
     parser.add_argument("--no-llm", action="store_true", help="no model calls, leads stay 'new'")
     args = parser.parse_args(argv)
 

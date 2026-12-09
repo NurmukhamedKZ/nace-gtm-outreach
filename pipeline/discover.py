@@ -1,4 +1,4 @@
-"""Sources of signals: seed repos, code search, stargazers, and one repository asked for by the user."""
+"""Sources of signals: seed repos, code and commit search, stargazers, and one repository asked for by the user."""
 import base64
 import logging
 import re
@@ -28,12 +28,76 @@ query($owner: String!, $name: String!) {
 
 COMMITS, BULK = 5, 50
 
+BLAME = """
+query($owner: String!, $name: String!, $path: String!, $file: String!) {
+  repository(owner: $owner, name: $name) {
+    file: object(expression: $file) { ... on Blob { text } }
+    defaultBranchRef { target { ... on Commit { blame(path: $path) {
+      ranges { startingLine endingLine commit { author { user { login } } } } } } } }
+  }
+}"""
+
+
+def line_author(full_name, path, line):
+    """Who last wrote the line, by git blame. None if that is not a person we can name (a bot, an unknown email)
+    or GitHub does not tell: the caller has its own guess then."""
+    owner, name = full_name.split("/")
+    try:
+        data = github.graphql(BLAME, {"owner": owner, "name": name, "path": path, "file": f"HEAD:{path}"})["repository"]
+        rows = list(enumerate(data["file"]["text"].split("\n"), 1))
+        # the line itself first: "transformers" is also inside "sentence-transformers". A search fragment may
+        # start mid-line, hence the second try
+        number = next((n for n, x in rows if x.strip() == line), None) or next(n for n, x in rows if line in x)
+        ranges = data["defaultBranchRef"]["target"]["blame"]["ranges"]
+        found = next(r for r in ranges if r["startingLine"] <= number <= r["endingLine"])
+        login = found["commit"]["author"]["user"]["login"]
+    except Exception as error:  # no access, a timeout, a file that moved: never lose the signal over it
+        log.info("no blame: %s", rules.describe(error))
+        return None
+    return None if rules.is_bot(login) else login
+
+
+def work_files(files):
+    """The files of a commit that show its author's work, the likeliest to call a model first, secrets cut out.
+    Nothing for a commit of 50+ files."""
+    if len(files) > BULK:
+        return []
+    kept = [{"filename": f["filename"], "status": f.get("status"),
+             # one diff line stays one line, whatever separators it holds
+             "patch": "\n".join(rules.redact(" ".join(x.splitlines())[:500]) for x in f["patch"].split("\n"))}
+            for f in files if f.get("patch") and rules.own_work(f["filename"])]
+    kept = [f for f in kept if any(x.strip() for _, x in rules.added_lines(f["patch"]))]
+    return sorted(kept, key=lambda f: (not rules.AI_PATH.search(f["filename"]), not rules.CODE.search(f["filename"])))
+
+
+def read_commit(full_name, sha, listed=None):
+    """One commit as `own_commits` returns it, or None: gone, or nothing in it shows its author's work."""
+    try:
+        data = github.get(f"/repos/{full_name}/commits/{sha}")
+    except Exception as error:
+        status = getattr(getattr(error, "response", None), "status_code", 0)
+        if not (github.is_gone(error) or status >= 500):  # GitHub fails on some very large diffs
+            raise
+        return None
+    kept = work_files(data.get("files") or [])
+    if not kept:
+        return None
+    about = listed or data
+    message = about["commit"]["message"].strip().split("\n")[0]
+    return {"url": about["html_url"], "date": about["commit"]["committer"]["date"],
+            "message": rules.redact(message)[:100], "files": kept}
+
 
 @lru_cache(maxsize=64)  # `--repo` asks about the same person at discovery, scoring and evidence
-def own_commits(full_name, login):
+def own_commits(full_name, login, first=None):
     """The person's latest commits in the repository, newest first, with only the files that can show their work,
-    secrets cut out. Merges and reverts bring back other people's lines.
+    secrets cut out. Merges and reverts bring back other people's lines. `first` is the sha of the commit that made
+    them a lead: it goes in front, however many came after it.
     ponytail: a commit of 50+ files is taken for a move or a vendored tree; a smaller move still counts as theirs."""
+    if first:
+        latest = own_commits(full_name, login)
+        found = next((c for c in latest if c["url"].endswith(f"/{first}")), None) or read_commit(full_name, first)
+        return (((found,) if found else ()) + tuple(c for c in latest if c is not found))[:COMMITS]
     try:
         listed = github.get(f"/repos/{full_name}/commits", {"author": login, "per_page": 20})
     except Exception as error:
@@ -42,30 +106,7 @@ def own_commits(full_name, login):
         return ()
     own = [c for c in listed
            if len(c.get("parents") or []) < 2 and not re.match(r"revert\b", c["commit"]["message"], re.I)]
-    commits = []
-    for item in own[:COMMITS]:
-        try:
-            data = github.get(f"/repos/{full_name}/commits/{item['sha']}")
-        except Exception as error:
-            status = getattr(getattr(error, "response", None), "status_code", 0)
-            if not (github.is_gone(error) or status >= 500):  # GitHub fails on some very large diffs
-                raise
-            continue
-        files = data.get("files") or []
-        if len(files) > BULK:
-            continue
-        kept = [{"filename": f["filename"], "status": f.get("status"),
-                 # one diff line stays one line, whatever separators it holds
-                 "patch": "\n".join(rules.redact(" ".join(x.splitlines())[:500]) for x in f["patch"].split("\n"))}
-                for f in files if f.get("patch") and rules.own_work(f["filename"])]
-        kept = [f for f in kept if any(x.strip() for _, x in rules.added_lines(f["patch"]))]
-        if not kept:
-            continue
-        kept.sort(key=lambda f: (not rules.AI_PATH.search(f["filename"]), not rules.CODE.search(f["filename"])))
-        message = item["commit"]["message"].strip().split("\n")[0]
-        commits.append({"url": item["html_url"], "date": item["commit"]["committer"]["date"],
-                        "message": rules.redact(message)[:100], "files": kept})
-    return tuple(commits)
+    return tuple(commit for item in own[:COMMITS] if (commit := read_commit(full_name, item["sha"], item)))
 
 
 def repo_row(data, full_name=None):
@@ -249,8 +290,9 @@ class Discover:
 
     def code(self, max_queries):
         queries = rules.code_queries(self.cfg)
-        # never-run queries first, then the longest-waiting ones: each run takes the next slice
-        queries.sort(key=lambda q: db.get_cursor(self.conn, f"code:{q['q']}"))
+        # `search_first` every time, then never-run queries, then the longest-waiting ones: the next slice
+        first = self.cfg["search_first"]
+        queries.sort(key=lambda q: (q["pattern"] not in first, db.get_cursor(self.conn, f"code:{q['q']}")))
         for query in queries[:max_queries]:
             source = f"code:{query['q']}"
             try:
@@ -284,13 +326,67 @@ class Discover:
         commits = github.get(f"/repos/{full_name}/commits", {"path": path, "per_page": 1})
         if not commits:
             return
-        author = commits[0].get("author") or {}
-        login = author.get("login") if repo["is_org"] else full_name.split("/")[0]
-        if not login or rules.is_bot(login, author.get("type") if repo["is_org"] else None):
+        kind, updated = "dependency" if level == "S" else "code", commits[0]["commit"]["committer"]["date"]
+        if db.signal_seen(self.conn, full_name, kind, path, updated):
             return
+        # whoever wrote the line; else the last to touch the file in an organization, the owner elsewhere
+        login = level != "files" and line_author(full_name, path, snippet.strip())
+        if not login:
+            author = commits[0].get("author") or {}
+            login = author.get("login") if repo["is_org"] else full_name.split("/")[0]
+            if not login or rules.is_bot(login, author.get("type") if repo["is_org"] else None):
+                return
         self.add(login, repo=full_name, product=query["product"], strength="S" if level == "S" else "M",
-                 kind="dependency" if level == "S" else "code", ref=path, url=item["html_url"],
-                 snippet=snippet.strip(), updated_at=commits[0]["commit"]["committer"]["date"])
+                 kind=kind, ref=path, url=item["html_url"], snippet=rules.redact(snippet.strip()), updated_at=updated)
+
+    # --- commit search: the pain shows in what people say they fixed ---
+
+    def commits(self):
+        # both ends: some commits are dated in the future and would stay on top of the newest-first list
+        window = f"{(self.now - timedelta(days=60)).date()}..{self.now.date()}"
+        for product, spec in self.cfg["products"].items():
+            for phrase in spec.get("commits", []):
+                source = f"commits:{phrase}"
+                try:
+                    items = github.search_commits(f"{phrase} merge:false committer-date:{window}")
+                    log.info("%s: %s hits", source, len(items))
+                    self.each(source, items, lambda item: self.commit_item(product, item), rotate=True)
+                except Exception:
+                    self.source_failed(source)
+
+    def commit_item(self, product, item):
+        full_name, author = item["repository"]["full_name"], item.get("author") or {}
+        login = author.get("login")  # none: the commit's email belongs to no account
+        if item["repository"].get("fork") or not login or rules.is_bot(login, author.get("type")) \
+                or re.match(r"revert\b", item["commit"]["message"], re.I):
+            return
+        # once per person and repository: a newer commit is no news and would send the lead to Drex again, and next
+        # to a code line already found a commit signal would push that line out of the evidence
+        if self.conn.execute("SELECT 1 FROM signals WHERE repo=? AND login=?"
+                             " AND kind IN ('code','dependency','contributor')", (full_name, login)).fetchone():
+            return
+        repo = self.repo(full_name)
+        if rules.repo_blocked(repo, self.cfg, self.now) or not self.takes_part(login, full_name):
+            return
+        data = github.get(f"/repos/{full_name}/commits/{item['sha']}")
+        files = work_files(data.get("files") or [])
+        if not files:
+            return
+        path = files[0]["filename"]
+        number = next(n for n, x in rules.added_lines(files[0]["patch"]) if x.strip())
+        message = rules.redact(item["commit"]["message"].strip().split("\n")[0])[:100]
+        # the same shape as a signal from `committer`, so Drex and the draft read the person's own diffs
+        self.add(login, repo=full_name, product=product, strength="M", kind="contributor", ref=login,
+                 url=f"{rules.diff_url(data['html_url'], path)}R{number}",
+                 snippet=f"{path}:{number}\ncommit: {message}", updated_at=data["commit"]["committer"]["date"])
+
+    def takes_part(self, login, full_name):
+        """Their own repository, or they are among its human contributors.
+        ponytail: the first 100 contributors only, nobody further down the list counts."""
+        if login.lower() == full_name.split("/")[0].lower():
+            return True
+        listed = github.get(f"/repos/{full_name}/contributors", {"per_page": 100})
+        return any((u.get("login") or "").lower() == login.lower() and u.get("type") != "Bot" for u in listed)
 
     # --- stargazers ---
 

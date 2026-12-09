@@ -4,6 +4,14 @@
 
 seed_repos: [BerriAI/litellm, infiniflow/ragflow, ClickHouse/ClickHouse]
 
+# Jev users are the best leads: the code searches for these patterns run in every run, before the rotation.
+search_first: ['@typesafe-ai/sdk', TYPESAFE_BASE_URL, TYPESAFE_API_KEY, api.typesafe.ai]
+
+# Searched once per language: without it GitHub returns mostly READMEs, which are no signal. Usable results of 30:
+# api.typesafe.ai 0 -> 30 (python), TYPESAFE_API_KEY 0 -> 25, TYPESAFE_BASE_URL only 3 without it.
+code_only: [TYPESAFE_BASE_URL, TYPESAFE_API_KEY, api.typesafe.ai,
+            reply with only, respond with exactly one of, reply with exactly one of]
+
 # Excluded when found in a repo name or description.
 negative: [tutorial, course, homework, awesome-, example, demo]
 
@@ -30,15 +38,21 @@ products:
              guardrails-ai, nemoguardrails, llm-guard, langgraph, crewai, autogen, smolagents]
     medium: [generate.choice, logprobs=True, logit_bias, respond with only,
              classify the following, answer yes or no, zero-shot-classification,
-             TYPESAFE_BASE_URL, TYPESAFE_API_KEY, rate on a scale of, llm-rubric,
+             TYPESAFE_BASE_URL, TYPESAFE_API_KEY, api.typesafe.ai, rate on a scale of, llm-rubric,
              which response is better, llama-guard, moderations.create,
-             'bind_tools(', tool_choice=, if intent ==]
+             'bind_tools(', tool_choice=, if intent ==,
+             # pain: a model is made to pick an option and the answer is parsed by hand. Kept only phrases whose
+             # first 10 search results are mostly applications (not "must be one of the following" and the like)
+             reply with only, respond with exactly one of, reply with exactly one of]
     weak: [inconsistent labels, failed to parse JSON, Jev, TypeSafe, judge is expensive,
            jailbreak, moderation latency, agent picks wrong tool]
+    # commit messages that show the pain, searched over the last 60 days; the author is the lead
+    commits: ['"invalid JSON" LLM', '"classification prompt"']
   router:
     strong: [litellm, routellm, notdiamond, semantic-router, portkey-ai]
     medium: ['Router(', fallbacks=, except RateLimitError, 'model="gpt-', 'model="claude-']
     weak: [rate limit, too expensive, latency, provider outage]
+    commits: ['"fallback model"', '"cheaper model"', '"LLM retry"']
     stargazers_of: [lm-sys/RouteLLM, aurelio-labs/semantic-router]
   browser:
     strong: [browser-use, '@browserbasehq/stagehand', skyvern, agentql, browserbase, '@playwright/mcp']

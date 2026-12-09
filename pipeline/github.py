@@ -86,6 +86,11 @@ def search_code(query):
     return get("/search/code", {"q": query, "per_page": 30}, "application/vnd.github.text-match+json")["items"]
 
 
+def search_commits(query):
+    """The newest first. 30 requests per minute, shared with the other searches except code."""
+    return get("/search/commits", {"q": query, "sort": "committer-date", "order": "desc", "per_page": 30})["items"]
+
+
 def graphql(query, variables):
     body = request("POST", "/graphql", json={"query": query, "variables": variables}).json()
     if not body.get("data"):

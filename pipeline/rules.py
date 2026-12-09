@@ -173,6 +173,12 @@ def from_commit(signal):
         re.match(r"https://github\.com/[^/]+/[^/]+/commit/", signal["url"] or ""))
 
 
+def commit_sha(signal):
+    """The commit a contributor signal was taken from, or None."""
+    match = from_commit(signal) and re.search(r"/commit/(\w+)", signal["url"])
+    return match[1] if match else None
+
+
 def still_a_signal(cfg, signal):
     """Would today's rules still record this stored signal? Issues and stars do not rest on a line of code."""
     if from_commit(signal):
@@ -199,7 +205,8 @@ def code_queries(cfg):
             queries += [(f'"{package}" filename:{m}', "S", package) for m in manifests]
         for pattern in spec.get("medium", []):
             words = re.sub(r"[^\w.\- ]+", " ", pattern).strip()  # code search ignores punctuation anyway
-            queries.append((f'"{words}"', "M", pattern))
+            languages = [" language:python", " language:typescript"] if pattern in cfg["code_only"] else [""]
+            queries += [(f'"{words}"{language}', "M", pattern) for language in languages]
         queries += [(f"{'path' if '/' in p else 'filename'}:{p}", "files", p) for p in spec.get("files", [])]
         per_product.append([{"q": q, "level": level, "pattern": pattern, "product": product}
                             for q, level, pattern in queries])

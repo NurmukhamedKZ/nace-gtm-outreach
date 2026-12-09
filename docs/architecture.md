@@ -67,7 +67,7 @@ sequenceDiagram
     P->>G: поиск по коду (litellm в requirements,<br/>"respond with only", TYPESAFE_BASE_URL…)<br/>+ свежие PR/issues seed-репо + stargazers
     G-->>P: файлы, строки, авторы
     P->>DB: upsert сигналов (S/M/W), без дублей
-    Note over P: filter: форки, архив, >60 дн,<br/>туториалы, боты, сотрудники вендора,<br/>suppression, контакт <90 дн
+    Note over P: filter: форки, архив, >60 дн,<br/>туториалы, боты, сотрудники вендора, проекты «без облака»,<br/>suppression, контакт <90 дн
     P->>G: профиль: имя, компания, email
     P->>D: state = репо + сигналы + код<br/>Q1 choice: какой продукт Nace?<br/>Q2 noul: стоит ли писать?
     D-->>P: probabilities (~180 мс)

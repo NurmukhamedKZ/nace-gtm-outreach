@@ -442,6 +442,23 @@ def tool_vendor(cfg, login, company_, email):
     return any(re.match(rf"{re.escape(vendor)}(?![a-z])", name) or vendor in domain for vendor in cfg["vendors"])
 
 
+# A project that says it runs on the user's machine is not offered a cloud API. Topics, and only the opening of the
+# README (a "run locally" line further down is a setup step, not what the project is).
+# ponytail: phrase list, no model, misses projects that never say it; a separate Drex call (not a fourth question in
+# the same one, it shifts the other answers) if the misses show up in labeling.
+LOCAL_TOPICS = {"local-first", "offline-first", "on-device", "air-gapped", "local-llm"}
+LOCAL_README = re.compile(
+    r"(100%|fully|completely|entirely|purely)\s+(local|offline|on-device)"
+    r"|local-first|offline-first|\bno cloud\b|(works|runs|run)\s+(entirely\s+)?offline|air-gapped|on-device"
+    r"|never\s+leaves?\s+your\s+(machine|device|computer|laptop)|without\s+(any\s+)?(cloud|internet|api keys?)",
+    re.IGNORECASE)
+
+
+def local_only(topics, readme):
+    """Does the project say it works without a cloud?"""
+    return bool(LOCAL_TOPICS & {t.lower() for t in topics or []} or LOCAL_README.search((readme or "")[:2500]))
+
+
 def company(profile_company, email, org):
     domain = email.split("@")[-1] if email else None
     if domain and domain.split(".")[0] in FREE_MAIL:

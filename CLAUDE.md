@@ -55,7 +55,7 @@ Nace AI делает decision-модели **Drex** (на вход вариан�
 ## Проверки
 
 ```bash
-.venv/bin/python -m pytest pipeline
+.venv/bin/python -m pytest pipeline eval
 npm --prefix web test && (cd web && npx tsc --noEmit && npm run build)
 ```
 

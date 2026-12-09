@@ -1,9 +1,11 @@
 """Where leads come from: Jev users, pain in code and in commits, and who wrote the line."""
+import httpx
 import pytest
 
 import db
 import github
 import rules
+import run
 from discover import Discover
 from test_pipeline import CFG, conn  # noqa: F401 (conn is a fixture)
 
@@ -161,3 +163,84 @@ def test_commits_that_make_no_lead(conn, monkeypatch, item, options):
     found = Discover(conn, CFG)
     found.commits()
     assert signals(conn) == [] and not found.errors
+
+
+# --- the person: who wrote the line ---
+
+MANIFEST_TEXT = "flask\nopenai\nlitellm==1.0\n"
+HIT = {"repository": {"full_name": "acme/gw", "fork": False}, "path": "requirements.txt",
+       "html_url": "https://github.com/acme/gw/blob/s/requirements.txt",
+       "text_matches": [{"fragment": "openai\nlitellm==1.0"}]}
+LITELLM = {"q": "q", "level": "S", "pattern": "litellm", "product": "router"}
+
+
+def blame(user, text=MANIFEST_TEXT):
+    """GraphQL's answer (recorded shape): lines 1-2 are the founder's, line 3 is `user`'s."""
+    return {"repository": {"file": {"text": text}, "defaultBranchRef": {"target": {"blame": {"ranges": [
+        {"startingLine": 1, "endingLine": 2, "commit": {"author": {"user": {"login": "founder"}}}},
+        {"startingLine": 3, "endingLine": 3, "commit": {"author": {"user": user and {"login": user}}}}]}}}}}
+
+
+def code_hit(conn, monkeypatch, answer, owner="Organization", last="bob", query=LITELLM, hit=HIT):
+    asked = []
+
+    def graphql(q, variables):
+        asked.append(variables)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    def get(path, params=None, accept=None):
+        if path.endswith("/commits"):
+            return [{"author": {"login": last, "type": "Bot" if last.endswith("[bot]") else "User"},
+                     "commit": {"committer": {"date": "2026-12-08T22:27:16Z"}}}]
+        return {"full_name": "acme/gw", "description": "gateway", "stargazers_count": 3, "fork": False,
+                "archived": False, "pushed_at": rules.iso(rules.now_utc()), "owner": {"type": owner}}
+
+    monkeypatch.setattr(github, "graphql", graphql)
+    monkeypatch.setattr(github, "get", get)
+    found = Discover(conn, CFG)
+    found.code_item(query, hit)
+    return [s["login"] for s in signals(conn)], asked
+
+
+@pytest.mark.parametrize("owner", ["Organization", "User"])
+def test_the_lead_is_whoever_wrote_the_line(conn, monkeypatch, owner):
+    logins, asked = code_hit(conn, monkeypatch, blame("dana"), owner)
+    assert logins == ["dana"]
+    assert asked == [{"owner": "acme", "name": "gw", "path": "requirements.txt", "file": "HEAD:requirements.txt"}]
+
+
+@pytest.mark.parametrize("answer", [
+    blame("renovate[bot]"),
+    blame("release-bot"),
+    blame(None),                                  # the email belongs to no account
+    blame("dana", text="flask\n"),                # the file changed since GitHub indexed it
+    {"repository": {"file": None, "defaultBranchRef": None}},
+    RuntimeError("GraphQL: Resource not accessible"),
+    httpx.ReadTimeout("slow"),
+])
+@pytest.mark.parametrize("owner,before", [("Organization", "bob"), ("User", "acme")])
+def test_without_a_human_author_the_lead_is_who_it_was(conn, monkeypatch, answer, owner, before):
+    assert code_hit(conn, monkeypatch, answer, owner)[0] == [before]
+
+
+def test_a_bot_touched_the_file_last_but_a_person_wrote_the_line(conn, monkeypatch):
+    assert code_hit(conn, monkeypatch, blame("dana"), last="dependabot[bot]")[0] == ["dana"]
+
+
+def test_a_file_name_signal_has_no_line_to_blame(conn, monkeypatch):
+    hit = HIT | {"path": ".mcp.json", "text_matches": []}
+    query = {"q": "q", "level": "files", "pattern": ".mcp.json", "product": "mcp"}
+    assert code_hit(conn, monkeypatch, blame("dana"), query=query, hit=hit) == (["bob"], [])
+
+
+def test_blame_is_asked_once_per_signal(conn, monkeypatch):
+    assert len(code_hit(conn, monkeypatch, blame("dana"))[1]) == 1
+    assert code_hit(conn, monkeypatch, blame("dana"))[1] == []
+
+
+def test_the_draft_does_not_call_the_repository_theirs():
+    signal = {"repo": "acme/gw", "kind": "dependency", "url": "u"}
+    assert 'never "your code"' in run.authorship_note("dana", [signal], [{"id": "e1"}])
+    assert run.authorship_note("acme", [signal], [{"id": "e1"}]) == ""

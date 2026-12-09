@@ -28,6 +28,31 @@ query($owner: String!, $name: String!) {
 
 COMMITS, BULK = 5, 50
 
+BLAME = """
+query($owner: String!, $name: String!, $path: String!, $file: String!) {
+  repository(owner: $owner, name: $name) {
+    file: object(expression: $file) { ... on Blob { text } }
+    defaultBranchRef { target { ... on Commit { blame(path: $path) {
+      ranges { startingLine endingLine commit { author { user { login } } } } } } } }
+  }
+}"""
+
+
+def line_author(full_name, path, line):
+    """Who last wrote the line, by git blame. None if that is not a person we can name (a bot, an unknown email)
+    or GitHub does not tell: the caller has its own guess then."""
+    owner, name = full_name.split("/")
+    try:
+        data = github.graphql(BLAME, {"owner": owner, "name": name, "path": path, "file": f"HEAD:{path}"})["repository"]
+        number = next(n for n, x in enumerate(data["file"]["text"].split("\n"), 1) if line in x)
+        ranges = data["defaultBranchRef"]["target"]["blame"]["ranges"]
+        found = next(r for r in ranges if r["startingLine"] <= number <= r["endingLine"])
+        login = found["commit"]["author"]["user"]["login"]
+    except Exception as error:  # no access, a timeout, a file that moved: never lose the signal over it
+        log.info("no blame: %s", rules.describe(error))
+        return None
+    return None if rules.is_bot(login) else login
+
 
 def work_files(files):
     """The files of a commit that show its author's work, the likeliest to call a model first, secrets cut out.
@@ -290,13 +315,18 @@ class Discover:
         commits = github.get(f"/repos/{full_name}/commits", {"path": path, "per_page": 1})
         if not commits:
             return
-        author = commits[0].get("author") or {}
-        login = author.get("login") if repo["is_org"] else full_name.split("/")[0]
-        if not login or rules.is_bot(login, author.get("type") if repo["is_org"] else None):
+        kind, updated = "dependency" if level == "S" else "code", commits[0]["commit"]["committer"]["date"]
+        if db.signal_seen(self.conn, full_name, kind, path, updated):
             return
+        # whoever wrote the line; else the last to touch the file in an organization, the owner elsewhere
+        login = level != "files" and line_author(full_name, path, snippet.strip())
+        if not login:
+            author = commits[0].get("author") or {}
+            login = author.get("login") if repo["is_org"] else full_name.split("/")[0]
+            if not login or rules.is_bot(login, author.get("type") if repo["is_org"] else None):
+                return
         self.add(login, repo=full_name, product=query["product"], strength="S" if level == "S" else "M",
-                 kind="dependency" if level == "S" else "code", ref=path, url=item["html_url"],
-                 snippet=snippet.strip(), updated_at=commits[0]["commit"]["committer"]["date"])
+                 kind=kind, ref=path, url=item["html_url"], snippet=snippet.strip(), updated_at=updated)
 
     # --- commit search: the pain shows in what people say they fixed ---
 

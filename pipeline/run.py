@@ -456,7 +456,8 @@ def authorship_note(login, signals, evidence):
                 ' (the field is that commit\'s message): say it is from their commit. Say "you" about nothing else'
                 " in that repository.\n")
     contributed = next((e["repo"] for e in evidence if e.get("repo")), None) or \
-        next((s["repo"] for s in signals if s["kind"] == "contributor" and not rules.from_commit(s)), None)
+        next((s["repo"] for s in signals if s["kind"] == "contributor" and not rules.from_commit(s)
+              or s["kind"] in ("code", "dependency") and s["repo"].split("/")[0].lower() != login.lower()), None)
     if not contributed:
         return ""
     if contributed.split("/")[0].lower() == login.lower():

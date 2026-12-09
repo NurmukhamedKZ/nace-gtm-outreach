@@ -25,6 +25,7 @@ from urllib.parse import quote
 import yaml
 
 import db
+import dossier
 import drex
 import github
 import llm
@@ -323,8 +324,7 @@ def usage_sources(cfg, signals):
     if not signals or signals[0]["kind"] in ("pr", "issue") or any(map(rules.from_commit, signals)):
         return []
     full_name = signals[0]["repo"]
-    mine = [s for s in signals if s["repo"] == full_name and s["kind"] in ("code", "dependency", "contributor",
-                                                                          "stargazer")]
+    mine = [s for s in signals if s["repo"] == full_name and s["kind"] in FILE_KINDS]
     if not mine:
         return []
     try:
@@ -332,6 +332,31 @@ def usage_sources(cfg, signals):
     except Exception as error:  # too big, gone, rate limit, broken archive: never a reason to lose the lead
         log.info("no code context: %s", rules.describe(error))
         return []
+
+
+FILE_KINDS = ("code", "dependency", "contributor", "stargazer")  # signals that point into a repository's files
+# (repository, archive, what to look for) -> dossier or None. One entry: the same lead asks again further down
+DOSSIERS = {}
+
+
+def dossier_of(cfg, full_name, signals):
+    """The repository's dossier, or None: no archive, the free model is down or at its limit, or nothing it said
+    could be checked. Never a reason to lose the lead."""
+    here = [s for s in signals if s["repo"] == full_name]
+    mine = [s for s in here if s["kind"] in FILE_KINDS] or here
+    try:
+        blob = github.tarball(full_name)
+        if not blob:
+            return None
+        key = (full_name, blob, tuple(rules.wanted(cfg, mine)))
+        if key not in DOSSIERS:
+            DOSSIERS.clear()
+            DOSSIERS[key] = None  # a failure is not asked about twice either
+            DOSSIERS[key] = dossier.build(full_name, blob, code_context(cfg, full_name, mine))
+        return DOSSIERS[key]
+    except Exception as error:
+        log.info("no dossier: %s", rules.describe(error))
+        return None
 
 
 def extract_evidence(cfg, product, signals, plug_in=False):

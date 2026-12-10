@@ -12,6 +12,14 @@ search_first: ['@typesafe-ai/sdk', TYPESAFE_BASE_URL, TYPESAFE_API_KEY, api.type
 code_only: [TYPESAFE_BASE_URL, TYPESAFE_API_KEY, api.typesafe.ai,
             reply with only, respond with exactly one of, reply with exactly one of]
 
+# Structured output with a fixed set of choices, searched in one language. `also` is a second string the same file
+# must hold: the call alone mostly finds free-form extraction. Only the first string is checked in diffs.
+searched_with:
+  '.with_structured_output(': {also: Literal, language: python}
+  '.withStructuredOutput(': {also: z.enum, language: typescript}
+  'await generateObject(': {also: z.enum, language: typescript}
+  'Output.choice(': {language: typescript}
+
 # Excluded when found in a repo name or description.
 negative: [tutorial, course, homework, awesome-, example, demo]
 
@@ -43,7 +51,9 @@ products:
              'bind_tools(', tool_choice=, if intent ==,
              # pain: a model is made to pick an option and the answer is parsed by hand. Kept only phrases whose
              # first 10 search results are mostly applications (not "must be one of the following" and the like)
-             reply with only, respond with exactly one of, reply with exactly one of]
+             reply with only, respond with exactly one of, reply with exactly one of,
+             # a model's output limited to a fixed set of choices, see searched_with above
+             '.with_structured_output(', '.withStructuredOutput(', 'await generateObject(', 'Output.choice(']
     weak: [inconsistent labels, failed to parse JSON, Jev, TypeSafe, judge is expensive,
            jailbreak, moderation latency, agent picks wrong tool]
     # commit messages that show the pain, searched over the last 60 days; the author is the lead

@@ -9,8 +9,9 @@ export const UNGATED_THRESHOLD: number = fitRule.ungated_threshold
 /** The bar for drex_fit: lower for the three-factor gated score. Same rule as rules.threshold() in the pipeline. */
 export function threshold(drexRaw: unknown) {
   const raw = parseJson<Drex>(drexRaw, {})
-  const gated = raw.answers?.uses_not_provides !== undefined && !raw.requested && !raw.issue_author
-  return gated ? FIT_THRESHOLD : UNGATED_THRESHOLD
+  // older requested and issue-author scores have two factors: only a "gated" mark says they have three
+  const marked = raw.requested || raw.issue_author
+  return raw.answers?.uses_not_provides !== undefined && (raw.gated || !marked) ? FIT_THRESHOLD : UNGATED_THRESHOLD
 }
 
 /** The draft model A/B starts here; the reason is in ab.json. */
@@ -97,6 +98,7 @@ type Drex = {
   skip_reason?: string
   requested?: boolean
   issue_author?: boolean
+  gated?: boolean
   group?: string
   role?: { rank?: unknown; commits?: unknown }
   answers?: {
@@ -112,7 +114,7 @@ export function parseDrex(s: unknown) {
   const worth = raw.answers?.worth_contacting?.noul
   const uses = raw.answers?.uses_not_provides?.noul
   return {
-    // a lead from a repository the team picked is kept even when that repository is itself a tool
+    // the lead comes from a repository the team picked, and that repository is itself a tool
     contributesToTool: raw.requested === true && typeof uses === 'number' && uses < 0.5,
     usesNotProvides: typeof uses === 'number' ? uses : undefined,
     // a tool with plug-in engines: the draft is an issue offering one more, not a letter to a client

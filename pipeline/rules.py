@@ -205,6 +205,10 @@ def code_queries(cfg):
             queries += [(f'"{package}" filename:{m}', "S", package) for m in manifests]
         for pattern in spec.get("medium", []):
             words = re.sub(r"[^\w.\- ]+", " ", pattern).strip()  # code search ignores punctuation anyway
+            if paired := cfg["searched_with"].get(pattern):
+                terms = " ".join(f'"{term}"' for term in (words, paired.get("also")) if term)
+                queries.append((f"{terms} language:{paired['language']}", "M", pattern))
+                continue
             languages = [" language:python", " language:typescript"] if pattern in cfg["code_only"] else [""]
             queries += [(f'"{words}"{language}', "M", pattern) for language in languages]
         queries += [(f"{'path' if '/' in p else 'filename'}:{p}", "files", p) for p in spec.get("files", [])]
@@ -481,10 +485,11 @@ def freshness(stamp, now):
 
 
 def threshold(drex_raw):
-    """The bar for drex_fit. Three factors multiplied give much smaller numbers than the two used for a requested
-    repository, for an issue author, or by scores stored before the gate existed. Same rule as web/lib/logic.ts."""
-    gated = ("uses_not_provides" in (drex_raw.get("answers") or {}) and not drex_raw.get("requested")
-             and not drex_raw.get("issue_author"))
+    """The bar for drex_fit. Three factors multiplied give much smaller numbers than two, which is what older stored
+    scores have: from before the gate existed, or, for a requested repository and an issue author, from before it
+    counted for them (no "gated" mark). Same rule as web/lib/logic.ts."""
+    marked = drex_raw.get("requested") or drex_raw.get("issue_author")
+    gated = "uses_not_provides" in (drex_raw.get("answers") or {}) and (drex_raw.get("gated") or not marked)
     return FIT_THRESHOLD if gated else UNGATED_THRESHOLD
 
 

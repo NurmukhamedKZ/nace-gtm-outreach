@@ -46,7 +46,7 @@ def parse(response, source):
 
 def fit(result, gate=True):
     """P(product) x P(worth contacting) x P(the repo uses such tools rather than being one).
-    Without the gate for a repository the team picked: writing to its contributors is the point."""
+    Without the last factor (the gate) only for candidate(), which is about tools."""
     product = result["answers"]["product"]
     p = float(product["probabilities"].get(product["choice"], 0)) * float(result["answers"]["worth_contacting"]["noul"])
     if gate:

@@ -342,26 +342,33 @@ def changes(base, new):
 
 
 def verdict(base, new, noise):
-    """The acceptance rule: (accept?, [(ok, explanation)])."""
+    """The acceptance rule: (the branch that accepts, "a" or "b", or None; [(ok, explanation)]).
+    (a) more of the good leads at about the same precision, or (b) clearly better precision with no good lead less.
+    Every check after those two holds for both."""
     pairs = paired(base, new)
     before, after = metrics([o for o, _ in pairs])["weighted"], metrics([n for _, n in pairs])["weighted"]
     if not before:
-        return False, [(False, "no leads of the weighted sample in both runs")]
+        return None, [(False, "no leads of the weighted sample in both runs")]
     fixed, broken = changes(base, new)
     net = len(fixed) - len(broken)
     judged = {r["lead_id"] for r in base if not r.get("error")}
     lost = sum(1 for r in new if r.get("error") and r["lead_id"] in judged)
+    recall = f"weighted recall {before['recall']:.1%} -> {after['recall']:.1%}"
+    precision = f"weighted precision {before['precision']:.1%} -> {after['precision']:.1%}"
+    gain = after["precision"] - before["precision"]
+    branches = {
+        "a": (after["recall"] > before["recall"] and gain >= -0.03 - 1e-9,
+              f"(a) {recall} (must go up), {precision} (may drop 3 points at most)"),
+        "b": (gain >= 0.03 - 1e-9 and after["recall"] >= before["recall"] - 1e-9,
+              f"(b) {precision} (must gain 3 points at least), {recall} (must not drop)")}
     checks = [
-        (after["recall"] > before["recall"],
-         f"weighted recall {before['recall']:.1%} -> {after['recall']:.1%} (must go up)"),
-        (after["precision"] >= before["precision"] - 0.03 - 1e-9,
-         f"weighted precision {before['precision']:.1%} -> {after['precision']:.1%} (may drop 3 points at most)"),
         (net >= 2 * noise,
          f"fixed {len(fixed)} - broken {len(broken)} = {net} (needs 2 x noise = {2 * noise})"),
         (net >= 3, f"fixed - broken = {net} (needs 3 at least)")]
     if lost:  # they are in no metric above: a variant must not gain by crashing on the hard ones
         checks.append((False, f"{lost} leads judged by the baseline failed in this run, run it again"))
-    return all(ok for ok, _ in checks), checks
+    branch = next((name for name, (ok, _) in branches.items() if ok), None)
+    return branch if all(ok for ok, _ in checks) else None, [*branches.values(), *checks]
 
 
 # --- one run ---
@@ -608,8 +615,9 @@ def main(argv=None):
         if noisy is None:
             print("\nno verdict: pass --noise <run> <run>")
         else:
-            accepted, checks = verdict(old, new, len(noisy[outcome]))
-            print(f"\n{'ACCEPT' if accepted else 'REJECT'} ({outcome})")
+            branch, checks = verdict(old, new, len(noisy[outcome]))
+            print(f"\n{f'ACCEPT by branch ({branch})' if branch else 'REJECT'} ({outcome}); "
+                  "one of (a), (b) and all the rest must hold")
             for ok, why in checks:
                 print(f"  {'ok  ' if ok else 'FAIL'} {why}")
 

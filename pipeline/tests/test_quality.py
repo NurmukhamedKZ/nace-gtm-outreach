@@ -138,28 +138,21 @@ def test_state_describes_the_repository():
     assert state.count("r" * 100) <= 15
 
 
-def test_gate_applies_to_scheduled_leads_and_not_to_a_requested_repo(env, monkeypatch):
+@pytest.mark.parametrize("kind,requested", [("code", False), ("code", True), ("issue", False), ("issue", True)])
+@pytest.mark.parametrize("uses,passes", [(0.01, False), (0.2, True)])  # 0.0081 and 0.162 against the one bar, 0.09
+def test_the_gate_and_its_threshold_apply_to_everyone(monkeypatch, kind, requested, uses, passes):
     hub = Hub(monkeypatch)
-    monkeypatch.setattr(drex, "ask", lambda state: answers(0.01))
-    conn = db.connect(f"file:{env}/t.db")
-    now = datetime.now(timezone.utc)
-    repo = {"full_name": "alice/gw", "description": "x", "stars": 12, "is_org": 0, "fork": 0, "archived": 0,
-            "pushed_at": rules.iso(now)}
-    db.save_repo(conn, repo)
-    db.upsert_signal(conn, {"repo": "alice/gw", "login": "bob", "product": "router", "strength": "S", "kind": "code",
-                            "ref": "app/llm.py", "url": "u", "snippet": "r = Router(model_list=m)",
-                            "updated_at": rules.iso(now)})
-    hub.commits = [commit("bob", 1)]
-    [(login, signals, group, row)], _ = run.build_leads(conn, set(), set(), now)
-    assert run.process_lead(conn, CFG, login, signals, group, row, now) == "skipped"
-    lead = rows(env, "SELECT drex_fit, drex_raw FROM leads")[0]
-    assert lead["drex_fit"] == pytest.approx(0.0081) and "requested" not in lead["drex_raw"]
-
-    run.main(["--repo", "alice/gw"])  # the team picked the repository: bob is looked at again, without the gate
-    [bob] = rows(env, "SELECT status, drex_fit, drex_raw FROM leads WHERE login='bob'")
-    assert (bob["status"], bob["drex_fit"]) == ("drafted", pytest.approx(0.81))
-    raw = json.loads(bob["drex_raw"])
-    assert raw["requested"] is True and raw["answers"]["uses_not_provides"]["noul"] == 0.01
+    hub.commits = [commit("ann", 1)]
+    monkeypatch.setattr(drex, "ask", lambda state: answers(uses))
+    monkeypatch.setattr(drex, "ask_engines", lambda state: {"noul": 0.1})
+    repo = {"full_name": "alice/gw", "description": "x", "stars": 1, "is_org": 0}
+    signal = {"repo": "alice/gw", "login": "bob", "product": "router", "strength": "S", "kind": kind, "ref": "#5",
+              "url": "u", "snippet": "r = Router(model_list=m)", "updated_at": rules.iso(datetime.now(timezone.utc))}
+    result, fit, passed = run.judge(CFG, "bob", {"company": None, "email": None}, repo, [signal], requested,
+                                    datetime.now(timezone.utc))
+    assert (fit, passed) == (pytest.approx(0.81 * uses), passes)
+    # the marks stay: the dashboard and drex.candidate() read them
+    assert (result.get("requested", False), result.get("issue_author", False)) == (requested, kind == "issue")
 
 
 def test_scheduled_lead_in_a_dead_or_excluded_repo_never_reaches_drex(env, monkeypatch):
@@ -318,10 +311,13 @@ def test_badges_and_alumni_are_not_vendor_employees(company, email):
     assert not rules.tool_vendor(CFG, "kay", company, email)
 
 
-def test_the_stricter_threshold_is_only_for_gated_scores():
+def test_the_stricter_threshold_is_only_for_two_factor_scores():
     gated = {"answers": {"uses_not_provides": {"noul": 0.5}}}
-    assert rules.threshold(gated) == rules.FIT_THRESHOLD == 0.09
-    for raw in ({"answers": {}}, {}, gated | {"requested": True}):  # two factors: the old rule
+    marks = ({"requested": True}, {"issue_author": True})
+    for raw in (gated, *(gated | mark | {"gated": True} for mark in marks)):
+        assert rules.threshold(raw) == rules.FIT_THRESHOLD == 0.09
+    # stored before the gate existed, or before it counted for the marked ones
+    for raw in ({"answers": {}}, {}, *(gated | mark for mark in marks)):
         assert rules.threshold(raw) == 0.35
 
 

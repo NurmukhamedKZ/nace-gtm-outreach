@@ -29,7 +29,8 @@ def post(url, key, body):
                 raise Fatal(f"{url} -> {response.status_code}: {response.text[:300]}")
             if (response.status_code == 429 or response.status_code >= 500) and attempt < 3:
                 wait_ms = response.headers.get("retry-after-ms")
-                time.sleep(int(wait_ms) / 1000 if wait_ms else float(response.headers.get("retry-after", 2 ** attempt)))
+                wait = int(wait_ms) / 1000 if wait_ms else float(response.headers.get("retry-after", 2 ** attempt))
+                time.sleep(min(wait, 60))  # a daily limit may say "in an hour": better to fail this lead now
                 continue
             if response.is_error:
                 raise RuntimeError(f"{url} -> {response.status_code}: {response.text[:300]}")

@@ -459,6 +459,7 @@ def picks(monkeypatch, *quotes):
 
 def test_evidence_comes_from_the_file_that_uses_the_package(monkeypatch):
     Hub(monkeypatch).files = {"a/b": USING}
+    monkeypatch.setattr(run, "dossier_of", lambda *a: None)  # this is the search without it
     prompts = picks(monkeypatch, "completion(model=m)")
     [found] = run.extract_evidence(CFG, "router", [DEPENDENCY])
     assert (found["file"], found["line"], found["repo"]) == ("svc/worker.py", 3, "a/b")
@@ -487,6 +488,7 @@ def test_evidence_falls_back_when_the_usages_cannot_be_read(monkeypatch, archive
 @pytest.mark.parametrize("first", ['{"evidence": []}', "I cannot help with that", '{"evidence": null}', ""])
 def test_evidence_falls_back_when_the_model_gives_nothing_for_the_usages(monkeypatch, first):
     Hub(monkeypatch).files = {"a/b": USING}
+    monkeypatch.setattr(run, "dossier_of", lambda *a: None)
     replies = [first, json.dumps({"evidence": [{"source": "s1", "quote": "litellm"}]})]
     monkeypatch.setattr(llm, "chat", lambda *a: replies.pop(0))
     [found] = run.extract_evidence(CFG, "router", [DEPENDENCY])

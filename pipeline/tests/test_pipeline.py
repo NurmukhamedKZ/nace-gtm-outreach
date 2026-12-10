@@ -12,6 +12,7 @@ import libsql
 import pytest
 
 import db
+import dossier
 import drex
 import github
 import llm
@@ -349,6 +350,8 @@ class Fakes:
         return drex.parse(json.loads((Path(__file__).parent / "fixtures/drex_response.json").read_text()), "drex")
 
     def chat(self, model, prompt):
+        if prompt.startswith(dossier.PROMPT_STARTS):
+            return "{}"  # these tests are about the path without a dossier, test_dossier.py has the other one
         self.calls.append(model)
         llm.meter["cost"] += 0.002
         llm.meter["ms"] += 10

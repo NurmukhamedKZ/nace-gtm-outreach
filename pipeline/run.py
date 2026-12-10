@@ -25,6 +25,7 @@ from urllib.parse import quote
 import yaml
 
 import db
+import dossier
 import drex
 import github
 import llm
@@ -316,29 +317,86 @@ def code_context(cfg, full_name, signals):
     return sources
 
 
-def usage_sources(cfg, signals):
-    """Where the repository of the best signal (first in `signals`) uses what was found. [] on any trouble: the
-    signals' own sources then serve as before. A diff or an issue is the author's own text and stays the source,
-    and so do their commits: other files of the repository are not theirs."""
+def quotable(signals):
+    """The signals in the best one's (first in `signals`) repository, if its files may be quoted. [] for a diff or
+    an issue, which is the author's own text, and for their commits: other files of the repository are not theirs."""
     if not signals or signals[0]["kind"] in ("pr", "issue") or any(map(rules.from_commit, signals)):
         return []
-    full_name = signals[0]["repo"]
-    mine = [s for s in signals if s["repo"] == full_name and s["kind"] in ("code", "dependency", "contributor",
-                                                                          "stargazer")]
+    return [s for s in signals if s["repo"] == signals[0]["repo"] and s["kind"] in FILE_KINDS]
+
+
+def usage_sources(cfg, signals):
+    """Where the repository of the best signal uses what was found. [] on any trouble: the signals' own sources then
+    serve as before."""
+    mine = quotable(signals)
     if not mine:
         return []
     try:
-        return code_context(cfg, full_name, mine)
+        return code_context(cfg, mine[0]["repo"], mine)
     except Exception as error:  # too big, gone, rate limit, broken archive: never a reason to lose the lead
         log.info("no code context: %s", rules.describe(error))
         return []
 
 
+FILE_KINDS = ("code", "dependency", "contributor", "stargazer")  # signals that point into a repository's files
+# (repository, archive, what to look for) -> dossier or None. One entry: the same lead asks again further down
+DOSSIERS = {}
+
+
+def dossier_of(cfg, full_name, signals):
+    """The repository's dossier, or None: no archive, the model is down or too slow, or nothing it said could be
+    checked. Never a reason to lose the lead."""
+    here = [s for s in signals if s["repo"] == full_name]
+    mine = [s for s in here if s["kind"] in FILE_KINDS] or here
+    try:
+        blob = github.tarball(full_name)
+        if not blob:
+            return None
+        key = (full_name, blob, tuple(rules.wanted(cfg, mine)))
+        if key not in DOSSIERS:
+            DOSSIERS.clear()
+            DOSSIERS[key] = None  # a failure is not asked about twice either
+            with dossier.time_limit(dossier.SECONDS):
+                DOSSIERS[key] = dossier.build(full_name, blob, code_context(cfg, full_name, mine))
+        return DOSSIERS[key]
+    except Exception as error:
+        log.info("no dossier: %s", rules.describe(error))
+        return None
+
+
+# a line that only brings something in or opens a function: nothing is decided there
+NOT_A_DECISION = re.compile(r"\s*(?:import\b|from\s+[\w.]+\s+import\b"
+                            r"|(?:(?:export|default|async|public|private|protected|static)\s+)*(?:def|function|func|fn)\b"
+                            r"|(?:(?:public|private|protected|static|async)\s+)+\w+\([^=]*\)\s*(?::[^=]*)?\{\s*$)")
+
+
+def dossier_evidence(cfg, signals):
+    """(the product the dossier read the repository as one for, the lines it quotes as places where a model decides,
+    as evidence); (None, []) when there is nothing to quote."""
+    mine = quotable(signals)
+    found = mine and dossier_of(cfg, mine[0]["repo"], signals)
+    if not found or found["product"] == "none":
+        return None, []
+    full_name = mine[0]["repo"]
+    # judged by the whole line: a piece of an import looks like anything
+    lines = [d for d in found["decisions"]
+             if not (rules.is_declaration(d["source"]) or NOT_A_DECISION.match(d["source"]))]
+    return found["product"], [
+        {"id": f"e{n}", "file": d["file"], "line": d["line"], "quote": d["quote"],
+         "url": f"https://github.com/{full_name}/blob/{found['sha']}/{quote(d['file'])}#L{d['line']}",
+         "why_relevant": d["decides"], "repo": full_name} for n, d in enumerate(lines[:3], 1)]
+
+
 def extract_evidence(cfg, product, signals, plug_in=False):
-    """Lines showing the problem; with `plug_in`, lines showing where an engine for it is plugged in."""
+    """Lines showing the problem; with `plug_in`, lines showing where an engine for it is plugged in. When nothing
+    shows `product` but the dossier quotes lines for another one, those, each with that "product": whoever writes to
+    the lead must offer what the lines show."""
     committed = {s["repo"] for s in signals if rules.from_commit(s)}
     # where we have their commits, a file they merely touched last is no longer taken for their code
     signals = [s for s in signals if not (s["kind"] in ("code", "dependency") and s["repo"] in committed)]
+    theirs, quoted = (None, []) if plug_in else dossier_evidence(cfg, signals)
+    if theirs == product and quoted:
+        return quoted
     # the places that use the thing first, the signals' own sources if that gives nothing
     try:
         found = quoted_lines(product, usage_sources(cfg, signals), plug_in)
@@ -347,7 +405,8 @@ def extract_evidence(cfg, product, signals, plug_in=False):
     except Exception as error:  # a garbled or refused answer about the extra code must not lose the lead
         log.info("no evidence from the usages: %s", rules.describe(error))
         found = []
-    return found or quoted_lines(product, sources_for(cfg, signals), plug_in)
+    found = found or quoted_lines(product, sources_for(cfg, signals), plug_in)
+    return found or [e | {"product": theirs} for e in quoted]
 
 
 def quoted_lines(product, sources, plug_in=False):
@@ -698,6 +757,15 @@ def process_lead(conn, cfg, login, signals, group, repo, now):
     evidence = extract_evidence(cfg, product, signals)
     if not evidence:
         return finish("skipped", "no_evidence")
+    if shown := evidence[0].get("product"):  # the lines show another problem than Drex named: offer what they show
+        evidence = [{k: v for k, v in e.items() if k != "product"} for e in evidence]
+        result["drex_product"], product = product, shown
+        template = db.template(conn, product, channel)
+        if not template:
+            return finish("skipped", "no_template")
+        conn.execute("UPDATE leads SET product=?, alt_products=? WHERE id=?",
+                     (product, json.dumps(sorted((others | {result["drex_product"]}) - {product, "none"})), lead["id"]))
+        conn.commit()
     evidence = fresh_evidence(conn, lead["id"], evidence)
     if not evidence:
         return finish("skipped", "duplicate_evidence")
@@ -734,6 +802,8 @@ def redraft(conn, args, stats, ids=None):
                              reverse=True)
             template = db.template(conn, lead["product"], "email")
             evidence = signals and template and extract_evidence(cfg, lead["product"], signals)
+            # lines for another product: a rewrite does not change what the lead is offered
+            evidence = evidence and [e for e in evidence if "product" not in e]
             evidence = evidence and fresh_evidence(conn, lead["id"], evidence)
             if not evidence or db.blocked(conn, login, person["email"], now):
                 log.info("lead %s: kept the old letter", lead["id"])
@@ -1125,6 +1195,7 @@ def main(argv=None):
 
     conn = db.connect()
     CONTRIBUTORS.clear()
+    DOSSIERS.clear()
     own_commits.cache_clear()
     if args.roles:
         roles(conn)  # no models: not a pipeline run

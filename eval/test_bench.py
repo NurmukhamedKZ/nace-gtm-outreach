@@ -138,34 +138,60 @@ BETTER = [row(1, 1, True, "queue"), row(2, 0, False, "queue"), row(3, 1, True, "
           row(4, 0, False, "skipped")]
 
 
+def passed(checks):
+    """[branch (a), branch (b), beats noise, three leads at least]"""
+    return [ok for ok, _ in checks]
+
+
 def test_accept_when_recall_up_precision_kept_and_gain_beats_noise():
     base, new = BASE + [row(5, 0, True)], BETTER + [row(5, 0, False)]  # 3 fixed
-    assert bench.verdict(base, new, noise=1)[0]
-    accepted, checks = bench.verdict(base, new, noise=2)  # 3 fixed - 0 broken < 4
-    assert not accepted and [ok for ok, _ in checks] == [True, True, False, True]
+    assert bench.verdict(base, new, noise=1)[0] == "a"
+    branch, checks = bench.verdict(base, new, noise=2)  # 3 fixed - 0 broken < 4
+    assert branch is None and passed(checks)[2:] == [False, True]
 
 
 def test_reject_a_gain_of_less_than_three_leads_even_without_noise():
-    accepted, checks = bench.verdict(BASE, BETTER, noise=0)  # 2 fixed
-    assert not accepted and [ok for ok, _ in checks] == [True, True, True, False]
+    branch, checks = bench.verdict(BASE, BETTER, noise=0)  # 2 fixed
+    assert branch is None and passed(checks) == [True, True, True, False]
 
 
 def test_reject_when_precision_drops():
     worse = [row(1, 1, True, "queue"), row(2, 0, True, "queue"), row(3, 1, False, "skipped"),
              row(4, 0, True, "skipped")]
-    accepted, checks = bench.verdict(BASE, worse, noise=0)
-    assert not accepted and [ok for ok, _ in checks] == [False, False, False, False]
+    branch, checks = bench.verdict(BASE, worse, noise=0)
+    assert branch is None and passed(checks) == [False, False, False, False]
 
 
-def queued(good_passed, bad_passed):
-    return ([row(i, 1, i <= good_passed, "queue") for i in range(1, 12)]
-            + [row(100 + i, 0, i <= bad_passed, "queue") for i in range(1, 16)])
+def queued(good_passed, bad_passed, good=11, bad=15):
+    return ([row(i, 1, i <= good_passed, "queue") for i in range(1, good + 1)]
+            + [row(100 + i, 0, i <= bad_passed, "queue") for i in range(1, bad + 1)])
 
 
-def test_precision_may_drop_three_points_and_no_more():
-    base = queued(10, 10)  # 50%
-    assert bench.verdict(base, queued(11, 12), noise=0)[1][1][0]      # 47.8%
-    assert not bench.verdict(base, queued(11, 13), noise=0)[1][1][0]  # 45.8%
+def sixty(good_passed, bad_passed):
+    return queued(good_passed, bad_passed, good=60, bad=60)
+
+
+def test_a_recall_gain_may_cost_three_points_of_precision_and_no_more():
+    base = sixty(46, 46)  # 50%
+    assert bench.verdict(base, sixty(47, 53), noise=0)[1][0][0]      # exactly 47%
+    assert not bench.verdict(base, sixty(47, 54), noise=0)[1][0][0]  # 46.5%
+
+
+def test_accept_by_precision_alone_from_exactly_three_points():
+    base = sixty(47, 53)  # 47%
+    assert bench.verdict(base, sixty(47, 47), noise=0)[0] == "b"     # exactly 50%, same recall, 6 fixed
+    branch, checks = bench.verdict(base, sixty(47, 48), noise=0)     # 49.5%
+    assert branch is None and passed(checks) == [False, False, True, True]
+
+
+def test_precision_alone_does_not_pay_for_a_lost_good_lead():
+    branch, checks = bench.verdict(sixty(47, 53), sixty(46, 30), noise=0)
+    assert branch is None and passed(checks) == [False, False, True, True]
+
+
+def test_the_precision_branch_must_beat_the_noise_too():
+    branch, checks = bench.verdict(sixty(47, 53), sixty(47, 47), noise=4)  # 6 fixed < 8
+    assert branch is None and passed(checks) == [False, True, False, True]
 
 
 def test_reject_a_variant_that_fails_on_leads_the_baseline_judged():

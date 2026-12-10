@@ -150,12 +150,14 @@ test('contributesToTool: only for a requested repository that provides rather th
   assert.equal(parseDrex(raw('', 0.1)).contributesToTool, false)
 })
 
-test('threshold: the higher bar is only for scores from before the gate', () => {
+test('threshold: the higher bar is only for two-factor scores', () => {
   const gated = '{"answers":{"uses_not_provides":{"noul":0.5}}}'
-  // same rule as pipeline/rules.py: a requested repository and an issue author go through the gate too
-  for (const mark of ['', '"requested":true,', '"issue_author":true,'])
-    assert.equal(threshold(gated.replace('{', `{${mark}`)), FIT_THRESHOLD)
-  for (const raw of [null, '{}'])
+  const marked = (extra: string) => gated.replace('{', `{${extra}`)
+  // same rule as pipeline/rules.py
+  for (const raw of [gated, marked('"requested":true,"gated":true,'), marked('"issue_author":true,"gated":true,')])
+    assert.equal(threshold(raw), FIT_THRESHOLD)
+  // stored before the gate existed, or before it counted for the marked ones
+  for (const raw of [null, '{}', marked('"requested":true,'), marked('"issue_author":true,')])
     assert.equal(threshold(raw), UNGATED_THRESHOLD)
 })
 

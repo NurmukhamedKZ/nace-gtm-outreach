@@ -616,6 +616,7 @@ def judge(cfg, login, person, repo, signals, requested, now):
     # signals[0] is the best one: someone who reports a problem uses the tool, even if the repository is one
     issue_author = signals[0]["kind"] in ("issue", "discussion")
     drex_fit = drex.fit(result)
+    result["gated"] = True  # three factors: rules.threshold() tells it from older two-factor scores
     if requested:
         result["requested"] = True
     if issue_author:

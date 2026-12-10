@@ -485,11 +485,12 @@ def freshness(stamp, now):
 
 
 def threshold(drex_raw):
-    """The bar for drex_fit. Three factors multiplied give much smaller numbers than the two of the scores stored
-    before the gate existed. Same rule as web/lib/logic.ts."""
-    # ponytail: a requested repository or issue author scored before 10 Dec has two factors too and gets the low
-    # bar until --rescore; nothing in drex_raw tells it from a new score
-    return FIT_THRESHOLD if "uses_not_provides" in (drex_raw.get("answers") or {}) else UNGATED_THRESHOLD
+    """The bar for drex_fit. Three factors multiplied give much smaller numbers than two, which is what older stored
+    scores have: from before the gate existed, or, for a requested repository and an issue author, from before it
+    counted for them (no "gated" mark). Same rule as web/lib/logic.ts."""
+    marked = drex_raw.get("requested") or drex_raw.get("issue_author")
+    gated = "uses_not_provides" in (drex_raw.get("answers") or {}) and (drex_raw.get("gated") or not marked)
+    return FIT_THRESHOLD if gated else UNGATED_THRESHOLD
 
 
 def reach(stars, followers, is_org):

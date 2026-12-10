@@ -311,11 +311,13 @@ def test_badges_and_alumni_are_not_vendor_employees(company, email):
     assert not rules.tool_vendor(CFG, "kay", company, email)
 
 
-def test_the_stricter_threshold_is_only_for_scores_from_before_the_gate():
+def test_the_stricter_threshold_is_only_for_two_factor_scores():
     gated = {"answers": {"uses_not_provides": {"noul": 0.5}}}
-    for raw in (gated, gated | {"requested": True}, gated | {"issue_author": True}):
+    marks = ({"requested": True}, {"issue_author": True})
+    for raw in (gated, *(gated | mark | {"gated": True} for mark in marks)):
         assert rules.threshold(raw) == rules.FIT_THRESHOLD == 0.09
-    for raw in ({"answers": {}}, {}):  # two factors: the old rule
+    # stored before the gate existed, or before it counted for the marked ones
+    for raw in ({"answers": {}}, {}, *(gated | mark for mark in marks)):
         assert rules.threshold(raw) == 0.35
 
 

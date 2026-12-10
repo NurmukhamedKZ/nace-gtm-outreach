@@ -9,7 +9,9 @@ export const UNGATED_THRESHOLD: number = fitRule.ungated_threshold
 /** The bar for drex_fit: lower for the three-factor gated score. Same rule as rules.threshold() in the pipeline. */
 export function threshold(drexRaw: unknown) {
   const raw = parseJson<Drex>(drexRaw, {})
-  return raw.answers?.uses_not_provides !== undefined ? FIT_THRESHOLD : UNGATED_THRESHOLD
+  // older requested and issue-author scores have two factors: only a "gated" mark says they have three
+  const marked = raw.requested || raw.issue_author
+  return raw.answers?.uses_not_provides !== undefined && (raw.gated || !marked) ? FIT_THRESHOLD : UNGATED_THRESHOLD
 }
 
 /** The draft model A/B starts here; the reason is in ab.json. */
@@ -95,6 +97,8 @@ type Drex = {
   source?: string
   skip_reason?: string
   requested?: boolean
+  issue_author?: boolean
+  gated?: boolean
   group?: string
   role?: { rank?: unknown; commits?: unknown }
   answers?: {

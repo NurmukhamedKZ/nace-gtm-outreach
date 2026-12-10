@@ -2,16 +2,21 @@
 import json
 import signal as signals
 import time
+from datetime import datetime, timezone
 
 import httpx
 import pytest
 
+import db
 import dossier
+import drex
 import github
 import llm
 import rules
 import run
-from test_pipeline import tar_of
+from test_pipeline import env, rows, tar_of  # noqa: F401 (env is a fixture)
+from test_quality import answers, commit
+from test_repo import Hub
 
 CFG = rules.load_config()
 README = "# Inbox triage\nA helpdesk app that sorts customer mail for our support team.\n"
@@ -325,3 +330,65 @@ def test_a_slow_model_loses_the_dossier_not_the_lead(monkeypatch, archive, old_w
 def test_a_dossier_in_time_leaves_no_alarm_behind(monkeypatch, archive):
     Model(monkeypatch)
     assert run.dossier_of(CFG, "alice/gw", [signal()]) and nothing_left_ticking()
+
+
+# --- quotes for another product than Drex named ---
+
+def test_when_nothing_shows_drexs_product_the_dossiers_quotes_are_offered_for_its_own(monkeypatch, archive, old_way):
+    monkeypatch.setattr(run, "quoted_lines", lambda *a, **k: [])
+    Model(monkeypatch, answer=ANSWER | {"product": "router"})
+    assert run.extract_evidence(CFG, "drex", [signal()]) == [EVIDENCE | {"product": "router"}]
+
+
+@pytest.mark.parametrize("answer", [
+    ANSWER | {"product": "none"},
+    ANSWER | {"product": "router", "decisions": []},
+    ANSWER | {"product": "router", "decisions": [{"file": "app/judge.py", "quote": "from litellm import completion"}]},
+])
+def test_no_other_product_without_a_line_that_shows_it(monkeypatch, archive, old_way, answer):
+    monkeypatch.setattr(run, "quoted_lines", lambda *a, **k: [])
+    Model(monkeypatch, answer=answer)
+    assert run.extract_evidence(CFG, "drex", [signal()]) == []
+
+
+QUOTED_FOR_DOCS = {"id": "e1", "file": "app/llm.py", "line": 1, "quote": "r = Router(model_list=m)",
+                   "url": "https://github.com/alice/gw/blob/s/app/llm.py#L1", "repo": "alice/gw", "product": "docs"}
+
+
+def scored(env, monkeypatch):
+    """bob, with one line of code in alice/gw, ready to be processed; Drex says "router"."""
+    hub = Hub(monkeypatch)
+    hub.commits = [commit("bob", 1)]
+    monkeypatch.setattr(drex, "ask", lambda state: answers(0.9))
+    run.DOSSIERS.clear()
+    conn = db.connect(f"file:{env}/t.db")
+    now = datetime.now(timezone.utc)
+    db.save_repo(conn, {"full_name": "alice/gw", "description": "x", "stars": 12, "is_org": 0, "fork": 0,
+                        "archived": 0, "pushed_at": rules.iso(now)})
+    db.upsert_signal(conn, {"repo": "alice/gw", "login": "bob", "product": "router", "strength": "S", "kind": "code",
+                            "ref": "app/llm.py", "url": "u", "snippet": "r = Router(model_list=m)",
+                            "updated_at": rules.iso(now)})
+    [item], _ = run.build_leads(conn, set(), set(), now)
+    return hub, conn, item, now
+
+
+def test_the_lead_and_the_letter_take_the_product_the_quotes_show(env, monkeypatch):
+    hub, conn, item, now = scored(env, monkeypatch)
+    monkeypatch.setattr(run, "extract_evidence", lambda *a, **k: [dict(QUOTED_FOR_DOCS)])
+    assert run.process_lead(conn, CFG, *item, now) == "drafted"
+    [lead] = rows(env, "SELECT product, alt_products, drex_raw FROM leads")
+    assert lead["product"] == "docs" and "router" in json.loads(lead["alt_products"])
+    raw = json.loads(lead["drex_raw"])
+    assert raw["drex_product"] == "router" and raw["answers"]["product"]["choice"] == "router"
+    assert 'call the product "Nace Document Intelligence"' in hub.prompt
+    [draft] = rows(env, "SELECT evidence FROM drafts")
+    assert "product" not in json.loads(draft["evidence"])[0]
+
+
+def test_a_rewritten_letter_never_changes_the_product(env, monkeypatch):
+    hub, conn, item, now = scored(env, monkeypatch)
+    assert run.process_lead(conn, CFG, *item, now) == "drafted"
+    monkeypatch.setattr(run, "extract_evidence", lambda *a, **k: [dict(QUOTED_FOR_DOCS)])
+    run.main(["--redraft"])
+    assert rows(env, "SELECT product FROM leads") == [{"product": "router"}]
+    assert len(rows(env, "SELECT * FROM drafts")) == 1  # the old letter stays

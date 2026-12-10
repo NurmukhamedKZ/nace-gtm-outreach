@@ -370,29 +370,33 @@ NOT_A_DECISION = re.compile(r"\s*(?:import\b|from\s+[\w.]+\s+import\b"
                             r"|(?:(?:public|private|protected|static|async)\s+)+\w+\([^=]*\)\s*(?::[^=]*)?\{\s*$)")
 
 
-def dossier_evidence(cfg, product, signals):
-    """The lines the dossier quotes as places where a model decides, if it read the repository as one for this
-    product. [] otherwise."""
+def dossier_evidence(cfg, signals):
+    """(the product the dossier read the repository as one for, the lines it quotes as places where a model decides,
+    as evidence); (None, []) when there is nothing to quote."""
     mine = quotable(signals)
     found = mine and dossier_of(cfg, mine[0]["repo"], signals)
-    if not found or found["product"] != product:
-        return []
+    if not found or found["product"] == "none":
+        return None, []
     full_name = mine[0]["repo"]
     # judged by the whole line: a piece of an import looks like anything
     lines = [d for d in found["decisions"]
              if not (rules.is_declaration(d["source"]) or NOT_A_DECISION.match(d["source"]))]
-    return [{"id": f"e{n}", "file": d["file"], "line": d["line"], "quote": d["quote"],
-             "url": f"https://github.com/{full_name}/blob/{found['sha']}/{quote(d['file'])}#L{d['line']}",
-             "why_relevant": d["decides"], "repo": full_name} for n, d in enumerate(lines[:3], 1)]
+    return found["product"], [
+        {"id": f"e{n}", "file": d["file"], "line": d["line"], "quote": d["quote"],
+         "url": f"https://github.com/{full_name}/blob/{found['sha']}/{quote(d['file'])}#L{d['line']}",
+         "why_relevant": d["decides"], "repo": full_name} for n, d in enumerate(lines[:3], 1)]
 
 
 def extract_evidence(cfg, product, signals, plug_in=False):
-    """Lines showing the problem; with `plug_in`, lines showing where an engine for it is plugged in."""
+    """Lines showing the problem; with `plug_in`, lines showing where an engine for it is plugged in. When nothing
+    shows `product` but the dossier quotes lines for another one, those, each with that "product": whoever writes to
+    the lead must offer what the lines show."""
     committed = {s["repo"] for s in signals if rules.from_commit(s)}
     # where we have their commits, a file they merely touched last is no longer taken for their code
     signals = [s for s in signals if not (s["kind"] in ("code", "dependency") and s["repo"] in committed)]
-    if not plug_in and (found := dossier_evidence(cfg, product, signals)):
-        return found
+    theirs, quoted = (None, []) if plug_in else dossier_evidence(cfg, signals)
+    if theirs == product and quoted:
+        return quoted
     # the places that use the thing first, the signals' own sources if that gives nothing
     try:
         found = quoted_lines(product, usage_sources(cfg, signals), plug_in)
@@ -401,7 +405,8 @@ def extract_evidence(cfg, product, signals, plug_in=False):
     except Exception as error:  # a garbled or refused answer about the extra code must not lose the lead
         log.info("no evidence from the usages: %s", rules.describe(error))
         found = []
-    return found or quoted_lines(product, sources_for(cfg, signals), plug_in)
+    found = found or quoted_lines(product, sources_for(cfg, signals), plug_in)
+    return found or [e | {"product": theirs} for e in quoted]
 
 
 def quoted_lines(product, sources, plug_in=False):
@@ -752,6 +757,15 @@ def process_lead(conn, cfg, login, signals, group, repo, now):
     evidence = extract_evidence(cfg, product, signals)
     if not evidence:
         return finish("skipped", "no_evidence")
+    if shown := evidence[0].get("product"):  # the lines show another problem than Drex named: offer what they show
+        evidence = [{k: v for k, v in e.items() if k != "product"} for e in evidence]
+        result["drex_product"], product = product, shown
+        template = db.template(conn, product, channel)
+        if not template:
+            return finish("skipped", "no_template")
+        conn.execute("UPDATE leads SET product=?, alt_products=? WHERE id=?",
+                     (product, json.dumps(sorted((others | {result["drex_product"]}) - {product, "none"})), lead["id"]))
+        conn.commit()
     evidence = fresh_evidence(conn, lead["id"], evidence)
     if not evidence:
         return finish("skipped", "duplicate_evidence")
@@ -788,6 +802,8 @@ def redraft(conn, args, stats, ids=None):
                              reverse=True)
             template = db.template(conn, lead["product"], "email")
             evidence = signals and template and extract_evidence(cfg, lead["product"], signals)
+            # lines for another product: a rewrite does not change what the lead is offered
+            evidence = evidence and [e for e in evidence if "product" not in e]
             evidence = evidence and fresh_evidence(conn, lead["id"], evidence)
             if not evidence or db.blocked(conn, login, person["email"], now):
                 log.info("lead %s: kept the old letter", lead["id"])

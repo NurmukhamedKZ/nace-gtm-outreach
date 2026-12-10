@@ -68,8 +68,8 @@ def test_an_issue_author_is_a_user_of_the_tool(monkeypatch, kind, issue):
     result, fit, passed = run.judge(CFG, "bob", {"company": None, "email": None}, repo, [signal(kind)], False,
                                     datetime.now(timezone.utc))
     assert result.get("issue_author", False) == issue
-    assert (fit, passed) == ((pytest.approx(0.81), True) if issue else (pytest.approx(0.0081), False))
-    assert rules.threshold(result) == (rules.UNGATED_THRESHOLD if issue else rules.FIT_THRESHOLD)
+    assert (fit, passed) == (pytest.approx(0.0081), False)  # the "uses, not provides" factor counts for everyone
+    assert rules.threshold(result) == rules.FIT_THRESHOLD
     assert drex.integration(result) == (not issue) and len(asked) == (0 if issue else 1)
 
 
@@ -80,7 +80,7 @@ def test_a_github_comment_says_who_is_writing(env, monkeypatch):
     get = hub.get
     monkeypatch.setattr(github, "get", lambda path, params=None, accept=None:
                         {"title": "429s", "body": APP} if path.endswith("/issues/5") else get(path, params, accept))
-    monkeypatch.setattr(drex, "ask", lambda state: answers(0.01))
+    monkeypatch.setattr(drex, "ask", lambda state: answers(0.9))
     conn = db.connect(f"file:{env}/t.db")
     now = datetime.now(timezone.utc)
     db.save_repo(conn, {"full_name": "alice/gw", "description": "x", "stars": 900, "is_org": 0, "fork": 0,

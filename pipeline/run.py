@@ -615,11 +615,11 @@ def judge(cfg, login, person, repo, signals, requested, now):
     result = drex.ask(state)
     # signals[0] is the best one: someone who reports a problem uses the tool, even if the repository is one
     issue_author = signals[0]["kind"] in ("issue", "discussion")
-    drex_fit = drex.fit(result, gate=not (requested or issue_author))
+    drex_fit = drex.fit(result)
     if requested:
         result["requested"] = True
     if issue_author:
-        result["issue_author"] = True  # rules.threshold() and the dashboard read it
+        result["issue_author"] = True  # drex.candidate() reads it
     if drex.candidate(result):
         result["answers"]["accepts_engines"] = drex.ask_engines(state)
     passed = result["answers"]["product"]["choice"] != "none" and drex_fit >= rules.threshold(result)
@@ -1058,10 +1058,6 @@ def analyze(conn, args, request_id, name, stats, shown):
         profiles = {r["login"]: r for r in conn.execute("SELECT login, company, email FROM people").fetchall()}
         staff |= {login for login in contributors if login in profiles and vendor_staff(cfg, profiles[login])}
 
-    # the "uses, not provides" gate does not apply to a picked repository: look again at those it may have stopped
-    found.dirty |= {r[0] for r in conn.execute(
-        "SELECT login FROM leads WHERE status='skipped' AND json_extract(drex_raw,'$.answers.uses_not_provides')"
-        " IS NOT NULL AND json_extract(drex_raw,'$.requested') IS NULL").fetchall()}
     authors = {(item["user"] or {}).get("login") for item in prs + issues}
     signalled = {r[0] for r in conn.execute("SELECT login FROM signals WHERE repo=?", (full_name,)).fetchall()}
     people = set(contributors) | (authors & signalled)

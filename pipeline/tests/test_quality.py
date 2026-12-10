@@ -568,11 +568,11 @@ def test_local_only_projects_are_not_offered_a_cloud_api(topics, readme, expecte
 
 # a letter as the writer answered it for the open weights prompt
 OPEN_LETTER = ("Hi bob, in alice/gw: {code}\nDrex 2.0 has open weights (nace-ai/drex-v2.0) and picks among the options"
-               " you give it.\nAbout Drex: {link}\nIf you'd rather not hear from me, just say so.\n"
+               " you give it.\nNace's site: {link}\nIf you'd rather not hear from me, just say so.\n"
                "P.S. Not from Nace \u2014 just doing a test project for a role there.")
 
 
-def local_lead(env, monkeypatch, product, topics=("local-first",), uses=0.9):
+def local_lead(env, monkeypatch, product, topics=("local-first",), uses=0.9, requested=False, template=None):
     hub = Hub(monkeypatch)
     hub.commits = [commit("bob", 1)]
     hub.draft_body = OPEN_LETTER
@@ -584,6 +584,11 @@ def local_lead(env, monkeypatch, product, topics=("local-first",), uses=0.9):
                             "kind": "dependency", "ref": "requirements.txt", "url": "u", "snippet": "litellm",
                             "updated_at": rules.iso(now)})
     monkeypatch.setattr(run, "about", lambda full_name: (list(topics), ""))
+    monkeypatch.setattr(db, "requested", lambda conn, login: requested)
+    if template:
+        conn.execute("INSERT INTO templates (id,product,channel,name,prompt) VALUES (9,'drex_open','email','n',?)",
+                     (template,))
+        conn.commit()
     monkeypatch.setattr(drex, "ask", lambda state: answers(uses, product=product))
     [item], _ = run.build_leads(conn, set(), set(), now)
     status = run.process_lead(conn, CFG, *item, now)
@@ -615,7 +620,9 @@ def test_the_queued_open_weights_letter_can_be_written_again(env, monkeypatch):
 @pytest.mark.parametrize("product", ["docs", "search", "router", "finance", "browser"])
 def test_a_local_project_with_any_other_task_is_skipped(env, monkeypatch, product):
     _, status, stored, raw = local_lead(env, monkeypatch, product)
-    assert (status, stored, raw["skip_reason"]) == ("skipped", product, "local_only")
+    assert (status, stored, raw["skip_reason"]) == ("skipped", None, "local_only")
+    assert raw["answers"]["product"]["choice"] == product
+    assert rows(env, "SELECT drex_fit FROM leads") == [{"drex_fit": None}]
     assert not rows(env, "SELECT * FROM drafts")
 
 
@@ -623,6 +630,17 @@ def test_a_project_that_is_not_local_gets_the_usual_letter(env, monkeypatch):
     hub, status, product, raw = local_lead(env, monkeypatch, "drex", topics=())
     assert (status, product) == ("drafted", "drex")
     assert "local_only" not in raw and "free_credits:" in hub.prompt
+
+
+def test_a_requested_repository_gets_the_usual_letter_even_when_local(env, monkeypatch):
+    hub, status, product, raw = local_lead(env, monkeypatch, "drex", requested=True)
+    assert (status, product) == ("drafted", "drex") and "local_only" not in raw
+
+
+def test_an_open_weights_template_from_the_dashboard_is_used(env, monkeypatch):
+    hub, *_ = local_lead(env, monkeypatch, "drex", template="MY OWN PROMPT")
+    assert hub.prompt.startswith("MY OWN PROMPT") and "free_credits:" not in hub.prompt
+    assert rows(env, "SELECT template_id FROM drafts") == [{"template_id": 9}]
 
 
 def test_a_local_tool_is_not_offered_to_maintainers_as_an_engine(env, monkeypatch):

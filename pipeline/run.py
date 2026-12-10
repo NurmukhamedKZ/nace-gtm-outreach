@@ -35,7 +35,7 @@ log = logging.getLogger("run")
 PRODUCT_NAMES = {"drex": "Drex", "router": "Drex Router", "browser": "Drex for browser agents",
                  "docs": "Nace Document Intelligence", "search": "Drex Search", "finance": "Drex Max Finance",
                  "drex_open": "Drex 2.0 (open weights)"}
-# for projects that say they run without a cloud; not a row in `templates`: the default one sells the cloud API
+# for projects that say they run without a cloud, unless `templates` has a drex_open row: the '*' one sells the cloud API
 OPEN_WEIGHTS_PROMPT = """Write a short message from one developer to another about the code in EVIDENCE.
 Their project says it works without a cloud, so offer only the open weights of {product}, a model they download and run.
 Rules: max 100 words, plain text. Open with the specific code from EVIDENCE. Say in 1-2 sentences that {product} could make
@@ -43,7 +43,7 @@ that choice: it picks among the options you give it. It is a decision model: nev
 About running it, say only what FACTS says. Do not promise that it will run on their machine, or how fast or well.
 Never mention a hosted or cloud API, an API key, signing up, prices or free credits.
 No flattery, no sales call to action: do not write "Reply", "try it" or "worth a look?".
-In an email, put the tracking link on its own line, exactly like this: "About Drex: {link}", and end with these two lines:
+In an email, put the tracking link on its own line, exactly like this: "Nace's site: {link}", and end with these two lines:
 "If you'd rather not hear from me, just say so." and "P.S. Not from Nace — just doing a test project for a role there."
 A GitHub comment has no links, is written only if the thread is about this problem, and ends with that P.S. line."""
 # not a row in `templates`: it is the only message of its kind and its limits must not be edited away
@@ -484,9 +484,10 @@ def authorship_note(login, signals, evidence):
 
 
 def template_for(conn, product, channel):
-    if product == "drex_open":
+    template = db.template(conn, product, channel)
+    if product == "drex_open" and (not template or template["product"] != product):
         return {"id": None, "prompt": OPEN_WEIGHTS_PROMPT}
-    return db.template(conn, product, channel)
+    return template
 
 
 def email_draft(conn, model, template, product, channel, person, login, signals, evidence, link):
@@ -647,7 +648,8 @@ def judge(cfg, login, person, repo, signals, requested, now):
     product = result["answers"]["product"]["choice"]
     passed = product != "none" and drex_fit >= rules.threshold(result)
     if result.get("local_only") and product != "drex":  # only a choice among options works without a cloud
-        result["skip_reason"], passed = "local_only", False
+        # no fit, like any filtered lead: the dashboard and metrics.py would count a stored one as "Drex says fit"
+        return result | {"skip_reason": "local_only"}, None, False
     return result, drex_fit, passed
 
 
@@ -904,7 +906,7 @@ def rescore(conn, args, stats):
                 continue  # it has no draft, leave it as it is
             if passed and result.get("local_only") and lead["product"] != "drex_open":
                 result["skip_reason"], passed = "local_only", False  # its letter offers the cloud API
-            if drex_fit is None:  # rejected without asking Drex: keep what it said before
+            if drex_fit is None:  # rejected by a filter: keep what Drex said before
                 result = json.loads(lead["drex_raw"] or "{}") | result
             result = keep_role(lead["drex_raw"], result)
             update = {"status": "drafted" if passed else "skipped", "drex_raw": json.dumps(result),

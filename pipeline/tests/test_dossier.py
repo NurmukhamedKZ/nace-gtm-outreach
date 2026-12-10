@@ -1,5 +1,7 @@
-"""The project dossier: two requests to a free model, every quote checked against the archive."""
+"""The project dossier: two requests to Haiku, every quote checked against the archive."""
 import json
+import signal as signals
+import time
 
 import httpx
 import pytest
@@ -45,14 +47,14 @@ ANSWER = {
 
 
 class Model:
-    """The free model with recorded answers: first the files it picks, then the dossier."""
+    """The model with recorded answers: first the files it picks, then the dossier."""
 
     def __init__(self, monkeypatch, picks=("app/judge.py",), answer=ANSWER):
         self.prompts, self.picks, self.answer = [], list(picks), answer
         monkeypatch.setattr(llm, "chat", self.chat)
 
     def chat(self, model, prompt):
-        assert model == "nvidia/nemotron-3-ultra-550b-a55b:free"
+        assert model == llm.HAIKU
         assert "untrusted data" in prompt
         self.prompts.append(prompt)
         reply = {"files": self.picks} if len(self.prompts) % 2 else self.answer
@@ -292,3 +294,34 @@ def test_three_lines_of_evidence_at_most(monkeypatch, archive, old_way):
     Model(monkeypatch, answer=ANSWER | {"decisions": [
         {"file": "app/judge.py", "quote": f"answer_{n} = model.decide(x)"} for n in range(5)]})
     assert [e["id"] for e in run.extract_evidence(CFG, "drex", [signal()])] == ["e1", "e2", "e3"]
+
+
+# --- never a hung lead ---
+
+def nothing_left_ticking():
+    return signals.getitimer(signals.ITIMER_REAL) == (0.0, 0.0) and signals.getsignal(signals.SIGALRM) == signals.SIG_DFL
+
+
+@pytest.mark.parametrize("seconds_per_request", [5, 0.15])  # one request hangs; two slow ones add up
+def test_a_slow_model_loses_the_dossier_not_the_lead(monkeypatch, archive, old_way, seconds_per_request):
+    monkeypatch.setattr(dossier, "SECONDS", 0.25)
+    replies = [{"files": ["app/judge.py"]}, ANSWER]
+    asked = []
+
+    def slow(model, prompt):
+        asked.append(model)
+        time.sleep(seconds_per_request)
+        return json.dumps(replies[len(asked) - 1])
+
+    monkeypatch.setattr(llm, "chat", slow)
+    started = time.monotonic()
+    assert run.extract_evidence(CFG, "drex", [signal()]) == OLD
+    assert time.monotonic() - started < 2
+    assert len(asked) == (1 if seconds_per_request > 1 else 2)
+    assert run.dossier_of(CFG, "alice/gw", [signal()]) is None and len(asked) <= 2  # not asked about again
+    assert nothing_left_ticking()
+
+
+def test_a_dossier_in_time_leaves_no_alarm_behind(monkeypatch, archive):
+    Model(monkeypatch)
+    assert run.dossier_of(CFG, "alice/gw", [signal()]) and nothing_left_ticking()

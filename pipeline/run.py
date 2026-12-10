@@ -344,8 +344,8 @@ DOSSIERS = {}
 
 
 def dossier_of(cfg, full_name, signals):
-    """The repository's dossier, or None: no archive, the free model is down or at its limit, or nothing it said
-    could be checked. Never a reason to lose the lead."""
+    """The repository's dossier, or None: no archive, the model is down or too slow, or nothing it said could be
+    checked. Never a reason to lose the lead."""
     here = [s for s in signals if s["repo"] == full_name]
     mine = [s for s in here if s["kind"] in FILE_KINDS] or here
     try:
@@ -356,7 +356,8 @@ def dossier_of(cfg, full_name, signals):
         if key not in DOSSIERS:
             DOSSIERS.clear()
             DOSSIERS[key] = None  # a failure is not asked about twice either
-            DOSSIERS[key] = dossier.build(full_name, blob, code_context(cfg, full_name, mine))
+            with dossier.time_limit(dossier.SECONDS):
+                DOSSIERS[key] = dossier.build(full_name, blob, code_context(cfg, full_name, mine))
         return DOSSIERS[key]
     except Exception as error:
         log.info("no dossier: %s", rules.describe(error))

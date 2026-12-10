@@ -1,15 +1,18 @@
-"""What a repository is and where a model decides something in it, written by a free model that read its README and
-a few files. Two requests: pick the files, then describe them. Every quote is checked against the archive."""
+"""What a repository is and where a model decides something in it, written by Haiku from its README and a few
+files. Two requests: pick the files, then describe them. Every quote is checked against the archive."""
 import io
 import json
 import re
+import signal
 import tarfile
+from contextlib import contextmanager
 
 import drex
 import llm
 import rules
 
-MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free"
+MODEL = llm.HAIKU  # ponytail: no sampling control on this model, two dossiers of one repository differ
+SECONDS = 240  # for both requests together, far above what they take. A lead's claim expires after 15 minutes
 README_CHARS, USAGE_CHARS, FILES_CHARS = 4000, 4000, 12000
 TREE_MANIFESTS, TREE_PATHS, FILES, DECISIONS = 20, 300, 3, 5
 KINDS = {"application": "a product or service that does its own job for its users",
@@ -54,6 +57,32 @@ README ({readme_name}):
 
 {files}
 """
+
+
+class _Rang(BaseException):
+    """Not an Exception: no handler between the alarm and time_limit() may swallow it."""
+
+
+@contextmanager
+def time_limit(seconds):
+    """TimeoutError after `seconds` of wall clock. The HTTP timeout does not do that: a busy model keeps the line
+    open. ponytail: SIGALRM, so the main thread on Unix only (elsewhere there is no dossier); a process of its own
+    if the pipeline ever runs in threads."""
+    def ring(*_):
+        raise _Rang
+
+    before = signal.signal(signal.SIGALRM, ring)
+    signal.setitimer(signal.ITIMER_REAL, seconds)
+    try:
+        yield
+    except _Rang:
+        raise TimeoutError(f"no dossier in {seconds} s") from None
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, before)
+
+
+PROMPT_STARTS = (PICK[:30], DESCRIBE[:30])  # tells a dossier request from the other requests to the same model
 
 
 def read(archive, member):

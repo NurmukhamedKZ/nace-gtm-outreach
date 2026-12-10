@@ -395,12 +395,12 @@ def excluded_owner(cfg, full_name):
 
 
 def alive(commits, now):
-    """A human committed to the default branch in the last 60 days (newest first, as GitHub lists them).
+    """A human committed to the default branch in the last 90 days (newest first, as GitHub lists them).
     pushed_at is no proof: dependabot branches move it too."""
     for commit in commits:
         author = commit.get("author") or {}
         if not is_bot(author.get("login") or commit["commit"]["author"]["name"] or "", author.get("type")):
-            return age_days(commit["commit"]["committer"]["date"], now) <= 60
+            return age_days(commit["commit"]["committer"]["date"], now) <= 90
     return False  # ponytail: a repo whose last 50 commits are all bots counts as dead
 
 

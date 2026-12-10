@@ -105,8 +105,8 @@ def commit(login, days, name=None):
 
 def test_alive_means_a_recent_commit_by_a_human():
     now = datetime.now(timezone.utc)
-    assert rules.alive([commit("dependabot[bot]", 1), commit("ann", 59)], now)
-    assert not rules.alive([commit("dependabot[bot]", 1), commit("ann", 61)], now)
+    for days, expected in ((59, True), (61, True), (89, True), (91, False)):
+        assert rules.alive([commit("dependabot[bot]", 1), commit("ann", days)], now) == expected, days
     assert not rules.alive([commit(None, 1, "renovate[bot]")], now)
     assert rules.alive([commit(None, 1, "Ann Lee")], now)
     assert not rules.alive([], now)

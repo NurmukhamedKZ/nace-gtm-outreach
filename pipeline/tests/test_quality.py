@@ -659,3 +659,26 @@ def test_rescore_keeps_no_cloud_letter_to_a_local_project(env, monkeypatch, befo
     monkeypatch.setenv("NACE_API_KEY", "test")
     run.main(["--rescore"])
     assert rows(env, "SELECT status FROM leads") == [{"status": after}]
+
+
+@pytest.mark.parametrize("product,uses,kind,passes", [
+    ("none", 0.8, "dependency", True),    # Drex sees no task: a Jev user has one
+    ("drex", 0.8, "dependency", True),    # below the bar, same
+    ("none", 0.2, "dependency", False),   # a tool built on Jev is not a client
+    ("none", 0.8, "issue", False),        # an issue author is judged by what they wrote
+])
+def test_a_jev_user_passes_whatever_drex_says(monkeypatch, product, uses, kind, passes):
+    hub = Hub(monkeypatch)
+    hub.commits = [commit("ann", 1)]
+    monkeypatch.setattr(drex, "ask", lambda state: answers(uses, worth=0.05, product=product))
+    monkeypatch.setattr(drex, "ask_engines", lambda state: {"noul": 0.1})
+    repo = {"full_name": "alice/gw", "description": "x", "stars": 1, "is_org": 0}
+    signal = {"repo": "alice/gw", "login": "bob", "product": "drex", "strength": "S", "kind": kind,
+              "ref": "package.json", "url": "https://github.com/alice/gw/blob/s/package.json",
+              "snippet": '"@typesafe-ai/sdk": "^0.7.0",', "updated_at": rules.iso(datetime.now(timezone.utc))}
+    result, fit, passed = run.judge(CFG, "bob", {"company": None, "email": None}, repo, [signal], False,
+                                    datetime.now(timezone.utc))
+    assert passed == passes
+    if passes:
+        assert result["answers"]["product"]["choice"] == "drex" and result["drex_product"] == product
+        assert fit == pytest.approx(drex.fit(result))  # scored as the product it now has

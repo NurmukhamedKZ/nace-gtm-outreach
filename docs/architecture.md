@@ -71,7 +71,7 @@ sequenceDiagram
     P->>G: профиль: имя, компания, email
     P->>D: state = репо + сигналы + код<br/>Q1 choice: какой продукт Nace?<br/>Q2 noul: стоит ли писать?
     D-->>P: probabilities (~180 мс)
-    Note over P: score = сила сигналов × drex_fit<br/>× свежесть × охват<br/>none или fit < 0.35 → skipped
+    Note over P: score = сила сигналов × drex_fit<br/>× свежесть × охват<br/>none или fit < 0.09 → skipped
     P->>H: сниппеты + файл/дифф
     H-->>P: 1–3 evidence {file, line, quote, url}
     P->>DB: активный шаблон (продукт × канал)

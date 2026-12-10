@@ -681,3 +681,4 @@ def test_a_jev_user_passes_whatever_drex_says(monkeypatch, product, uses, kind, 
     assert passed == passes
     if passes:
         assert result["answers"]["product"]["choice"] == "drex" and result["drex_product"] == product
+        assert fit == pytest.approx(drex.fit(result))  # scored as the product it now has

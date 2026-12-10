@@ -754,7 +754,7 @@ def judge(cfg, login, person, repo, signals, requested, now):
         # 4 of 4 such leads Drex called "none" were good). ponytail: decided on seen leads, check on the next sample
         result["drex_product"], result["jev_user"] = product, True
         result["answers"]["product"]["choice"] = product = "drex"
-        passed = True
+        drex_fit, passed = drex.fit(result), True  # P(drex), not the P(none) it was computed with
     if result.get("local_only") and product != "drex":  # only a choice among options works without a cloud
         # no fit, like any filtered lead: the dashboard and metrics.py would count a stored one as "Drex says fit"
         return result | {"skip_reason": "local_only"}, None, False

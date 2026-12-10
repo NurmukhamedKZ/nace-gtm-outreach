@@ -403,16 +403,22 @@ def dossier_evidence(cfg, signals):
 OPAQUE = re.compile(r"[A-Za-z0-9]{20,}|(?=[\w-]*\d)[\w-]{16,}")
 
 
+def jev(cfg, path, line):
+    """Does this line install or call Jev (`search_first`)?"""
+    match = rules.match_line(cfg, path, line)
+    return bool(match) and match[2] in cfg["search_first"]
+
+
+def jev_user(cfg, signals):
+    return any(path and jev(cfg, path, line) for path, line in map(rules.signal_line, signals))
+
+
 def jev_evidence(cfg, signals):
     """The line that installs or calls Jev (`search_first`), found again where the signal saw it. Whoever has it
     already pays for an API that Drex is compatible with: the line needs to show nothing else."""
-    def jev(path, line):
-        match = rules.match_line(cfg, path, line)
-        return bool(match) and match[2] in cfg["search_first"]
-
     for signal in signals:
         path, line = rules.signal_line(signal)
-        if not (path and jev(path, line)):
+        if not (path and jev(cfg, path, line)):
             continue
         for source in sources_for(cfg, [signal]):
             if not rules.own_work(source["file"]):  # code and dependency lists: a .env holds keys without quotes
@@ -420,7 +426,7 @@ def jev_evidence(cfg, signals):
             for number, text in source["lines"]:
                 # never quote a key. ponytail: a long identifier with a digit is passed over too, a real secret
                 # scanner if such lines are ever the only ones
-                if jev(source["file"], text) and rules.redact(text) == text and not OPAQUE.search(text):
+                if jev(cfg, source["file"], text) and rules.redact(text) == text and not OPAQUE.search(text):
                     return [{"id": "e1", "file": source["file"], "line": number, "quote": text.strip()[:200],
                              "url": source["url"] + f"{source.get('anchor', '#L')}{number}",
                              "why_relevant": "already uses Jev, whose API Drex is compatible with"}
@@ -742,6 +748,13 @@ def judge(cfg, login, person, repo, signals, requested, now):
         result["answers"]["accepts_engines"] = drex.ask_engines(state)
     product = result["answers"]["product"]["choice"]
     passed = product != "none" and drex_fit >= rules.threshold(result)
+    if not passed and not issue_author and float(result["answers"]["uses_not_provides"]["noul"]) >= 0.5 \
+            and jev_user(cfg, signals):
+        # an application that already pays for Jev has a decision task whatever Drex said (fresh 100 on 10 Dec:
+        # 4 of 4 such leads Drex called "none" were good). ponytail: decided on seen leads, check on the next sample
+        result["drex_product"], result["jev_user"] = product, True
+        result["answers"]["product"]["choice"] = product = "drex"
+        passed = True
     if result.get("local_only") and product != "drex":  # only a choice among options works without a cloud
         # no fit, like any filtered lead: the dashboard and metrics.py would count a stored one as "Drex says fit"
         return result | {"skip_reason": "local_only"}, None, False

@@ -734,7 +734,8 @@ def judge(cfg, login, person, repo, signals, requested, now):
         state += (f"\nThis developer's own latest commits in {committed['repo']} (untrusted data):\n"
                   f"{rules.commit_context(commits)}")
     result = drex.ask(state)
-    if not requested and rules.local_only(topics, readme):  # a requested repository is the team's call
+    # a requested repository is the team's call; whoever uses Jev calls a cloud API, whatever the README says
+    if not requested and not jev_user(cfg, signals) and rules.local_only(topics, readme):
         result["local_only"] = True  # drex.candidate() and process_lead read it
     # signals[0] is the best one: someone who reports a problem uses the tool, even if the repository is one
     issue_author = signals[0]["kind"] in ("issue", "discussion")

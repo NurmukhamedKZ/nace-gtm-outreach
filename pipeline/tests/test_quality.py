@@ -682,3 +682,20 @@ def test_a_jev_user_passes_whatever_drex_says(monkeypatch, product, uses, kind, 
     if passes:
         assert result["answers"]["product"]["choice"] == "drex" and result["drex_product"] == product
         assert fit == pytest.approx(drex.fit(result))  # scored as the product it now has
+
+
+@pytest.mark.parametrize("snippet,local", [('"@typesafe-ai/sdk": "^0.7.0",', False), ('"litellm": "^1.0.0",', True)])
+def test_a_jev_user_is_not_local_only(monkeypatch, snippet, local):
+    hub = Hub(monkeypatch)
+    hub.commits = [commit("ann", 1)]
+    monkeypatch.setattr(run, "about", lambda full_name: (["local-first"], ""))
+    monkeypatch.setattr(drex, "ask", lambda state: answers(0.8, product="router"))
+    monkeypatch.setattr(drex, "ask_engines", lambda state: {"noul": 0.1})
+    repo = {"full_name": "alice/gw", "description": "x", "stars": 1, "is_org": 0}
+    signal = {"repo": "alice/gw", "login": "bob", "product": "drex", "strength": "S", "kind": "dependency",
+              "ref": "package.json", "url": "https://github.com/alice/gw/blob/s/package.json",
+              "snippet": snippet, "updated_at": rules.iso(datetime.now(timezone.utc))}
+    result, _, _ = run.judge(CFG, "bob", {"company": None, "email": None}, repo, [signal], False,
+                             datetime.now(timezone.utc))
+    # a Jev user calls a cloud API, whatever the README says
+    assert ("local_only" in result, result.get("skip_reason") == "local_only") == (local, local)

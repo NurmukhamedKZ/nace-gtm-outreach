@@ -399,6 +399,10 @@ def dossier_evidence(cfg, signals):
          "why_relevant": d["decides"], "repo": full_name} for n, d in enumerate(lines[:3], 1)]
 
 
+# anything that may be a key: a long run of letters, or a long word with a digit in it
+OPAQUE = re.compile(r"[A-Za-z0-9]{20,}|(?=[\w-]*\d)[\w-]{16,}")
+
+
 def jev_evidence(cfg, signals):
     """The line that installs or calls Jev (`search_first`), found again where the signal saw it. Whoever has it
     already pays for an API that Drex is compatible with: the line needs to show nothing else."""
@@ -411,8 +415,12 @@ def jev_evidence(cfg, signals):
         if not (path and jev(path, line)):
             continue
         for source in sources_for(cfg, [signal]):
+            if not rules.own_work(source["file"]):  # code and dependency lists: a .env holds keys without quotes
+                continue
             for number, text in source["lines"]:
-                if jev(source["file"], text) and rules.redact(text) == text:  # never quote a key
+                # never quote a key. ponytail: a long identifier with a digit is passed over too, a real secret
+                # scanner if such lines are ever the only ones
+                if jev(source["file"], text) and rules.redact(text) == text and not OPAQUE.search(text):
                     return [{"id": "e1", "file": source["file"], "line": number, "quote": text.strip()[:200],
                              "url": source["url"] + f"{source.get('anchor', '#L')}{number}",
                              "why_relevant": "already uses Jev, whose API Drex is compatible with"}

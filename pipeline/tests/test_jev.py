@@ -88,3 +88,33 @@ def test_a_line_with_a_key_in_it_is_never_quoted(files):
 
 def test_not_where_an_engine_is_plugged_in(files):
     assert run.extract_evidence(CFG, "drex", [signal()], plug_in=True) == []
+
+
+KEY = "a8f3k2m9q7x1b5n4c6v0z2"
+
+
+@pytest.mark.parametrize("file,line", [
+    # settings files: values come without quotes, redact() does not see them
+    (".env", f"TYPESAFE_API_KEY={KEY}"),
+    (".env.example", "TYPESAFE_API_KEY="),
+    ("docker-compose.yml", f"      - TYPESAFE_API_KEY={KEY}"),
+    ("Dockerfile", f"ENV TYPESAFE_API_KEY {KEY}"),
+    ("config.toml", 'typesafe_base_url = "https://api.typesafe.ai"'),
+    # code that carries a key in a form redact() misses
+    ("app/c.py", f'URL = "https://api.typesafe.ai/v1?key={KEY}"'),
+    ("app/c.py", 'os.environ["TYPESAFE_API_KEY"] = "abcdefghijklmnopqrstuvwx"'),
+    ("run.js", 'fetch("https://api.typesafe.ai", {headers: {"x-api-key": "550e8400-e29b-41d4-a716"}})'),
+])
+def test_a_key_in_any_form_is_never_quoted(monkeypatch, files, file, line):
+    added = {"filename": file, "blob_url": f"https://github.com/alice/gw/blob/s/{file}", "patch": f"@@ -0,0 +1 @@\n+{line}"}
+    monkeypatch.setattr(github, "get", lambda path, params=None: [added])
+    pr = signal("#5", f"{file}:1\n{line}", "pr") | {"snippet": f"{file}:1\n{line}"}
+    assert run.extract_evidence(CFG, "drex", [pr]) == []
+
+
+def test_the_line_of_a_pull_request_is_quoted(monkeypatch, files):
+    added = {"filename": "package.json", "blob_url": "https://github.com/alice/gw/blob/s/package.json",
+             "patch": f"@@ -0,0 +3 @@\n+{SDK}"}
+    monkeypatch.setattr(github, "get", lambda path, params=None: [added])
+    pr = signal("#5", f"package.json:3\n{SDK.strip()}", "pr")
+    assert run.extract_evidence(CFG, "drex", [pr]) == [entry()]

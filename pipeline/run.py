@@ -399,10 +399,31 @@ def dossier_evidence(cfg, signals):
          "why_relevant": d["decides"], "repo": full_name} for n, d in enumerate(lines[:3], 1)]
 
 
+def jev_evidence(cfg, signals):
+    """The line that installs or calls Jev (`search_first`), found again where the signal saw it. Whoever has it
+    already pays for an API that Drex is compatible with: the line needs to show nothing else."""
+    def jev(path, line):
+        match = rules.match_line(cfg, path, line)
+        return bool(match) and match[2] in cfg["search_first"]
+
+    for signal in signals:
+        path, line = rules.signal_line(signal)
+        if not (path and jev(path, line)):
+            continue
+        for source in sources_for(cfg, [signal]):
+            for number, text in source["lines"]:
+                if jev(source["file"], text) and rules.redact(text) == text:  # never quote a key
+                    return [{"id": "e1", "file": source["file"], "line": number, "quote": text.strip()[:200],
+                             "url": source["url"] + f"{source.get('anchor', '#L')}{number}",
+                             "why_relevant": "already uses Jev, whose API Drex is compatible with"}
+                            | {k: source[k] for k in ("repo", "commit") if source.get(k)}]
+    return []
+
+
 def extract_evidence(cfg, product, signals, plug_in=False):
     """Lines showing the problem; with `plug_in`, lines showing where an engine for it is plugged in. When nothing
-    shows `product` but the dossier quotes lines for another one, those, each with that "product": whoever writes to
-    the lead must offer what the lines show."""
+    shows `product` but the dossier quotes lines for another one, those; failing that, the line where Jev is used.
+    Lines for another product carry that "product": whoever writes to the lead must offer what the lines show."""
     committed = {s["repo"] for s in signals if rules.from_commit(s)}
     # where we have their commits, a file they merely touched last is no longer taken for their code
     signals = [s for s in signals if not (s["kind"] in ("code", "dependency") and s["repo"] in committed)]
@@ -418,7 +439,14 @@ def extract_evidence(cfg, product, signals, plug_in=False):
         log.info("no evidence from the usages: %s", rules.describe(error))
         found = []
     found = found or quoted_lines(product, sources_for(cfg, signals), plug_in)
-    return found or [e | {"product": theirs} for e in quoted]
+    if found:
+        return found
+    if quoted:
+        return [e | {"product": theirs} for e in quoted]
+    if plug_in:
+        return []
+    other = {} if product.removesuffix("_open") == "drex" else {"product": "drex"}
+    return [e | other for e in jev_evidence(cfg, signals)]
 
 
 def quoted_lines(product, sources, plug_in=False):

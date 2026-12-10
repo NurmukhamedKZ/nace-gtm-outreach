@@ -176,3 +176,9 @@ export function queueNote(status: string, requestedAt: string, busy: boolean, no
 export function isBusy(requests: { status: string; started_at: string | null }[], now = new Date()) {
   return requests.some((r) => r.status === 'running' && !!r.started_at && now.getTime() - Date.parse(r.started_at) < 30 * 60_000)
 }
+
+/** Where /r/<token> sends a click: an open-weights letter to the weights, every other letter to the referral link. */
+export const OPEN_WEIGHTS_URL = 'https://huggingface.co/nace-ai/drex-v2.0'
+export function clickDestination(product: string | null | undefined, referral: string) {
+  return product === 'drex_open' ? OPEN_WEIGHTS_URL : referral
+}

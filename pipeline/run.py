@@ -44,7 +44,7 @@ that choice: it picks among the options you give it. It is a decision model: nev
 About running it, say only what FACTS says. Do not promise that it will run on their machine, or how fast or well.
 Never mention a hosted or cloud API, an API key, signing up, prices or free credits.
 No flattery, no sales call to action: do not write "Reply", "try it" or "worth a look?".
-In an email, put the tracking link on its own line, exactly like this: "Nace's site: {link}", and end with these two lines:
+In an email, put the tracking link on its own line, exactly like this: "The weights on Hugging Face: {link}", and end with these two lines:
 "If you'd rather not hear from me, just say so." and "P.S. Not from Nace — just doing a test project for a role there."
 A GitHub comment has no links, is written only if the thread is about this problem, and ends with that P.S. line."""
 # not a row in `templates`: it is the only message of its kind and its limits must not be edited away

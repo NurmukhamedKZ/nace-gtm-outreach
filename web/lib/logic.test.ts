@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { authorized, isPublic } from './auth.ts'
-import { AB_SINCE, FIT_THRESHOLD, UNGATED_THRESHOLD, threshold, ago, confusion, gmailUrl, isBusy, parseClaims, parseDrex, parseFacts, parseList, parseRepo, pct, queueNote, roleLabel, safeUrl, segments, sourceLabel, whySkipped } from './logic.ts'
+import { AB_SINCE, FIT_THRESHOLD, clickDestination, UNGATED_THRESHOLD, threshold, ago, confusion, gmailUrl, isBusy, parseClaims, parseDrex, parseFacts, parseList, parseRepo, pct, queueNote, roleLabel, safeUrl, segments, sourceLabel, whySkipped } from './logic.ts'
 
 test('segments: highlights claims, handles overlap and missing quotes', () => {
   const claims = [
@@ -185,4 +185,10 @@ test('roleLabel: owner from the names, the rest from drex_raw.role, never "maint
   assert.equal(roleLabel('bob', 'acme/app', raw(9, 1)), 'contributor · 1 commit')
   assert.equal(roleLabel('bob', 'acme/app', raw(9, null)), 'contributor')
   for (const junk of [null, '{}', 'x', '{"role":{}}']) assert.equal(roleLabel('bob', 'acme/app', junk), undefined)
+})
+
+test('clickDestination: open weights letters go to Hugging Face, the rest to the referral link', () => {
+  assert.equal(clickDestination('drex_open', 'https://ref'), 'https://huggingface.co/nace-ai/drex-v2.0')
+  assert.equal(clickDestination('drex', 'https://ref'), 'https://ref')
+  assert.equal(clickDestination(null, 'https://ref'), 'https://ref')
 })

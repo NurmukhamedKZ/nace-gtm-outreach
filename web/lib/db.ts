@@ -114,11 +114,14 @@ export async function updateDraft(draftId: number, subject: string, body: string
 }
 
 // ponytail: mail scanners that GET the link count as clicks; filter by user-agent if the numbers look off
+/** Records a click and returns the lead's product (null for an unknown token): it picks where the click goes. */
 export async function logClick(token: string, userAgent: string) {
   await db.execute({
     sql: "INSERT INTO events (lead_id,type,at,meta) SELECT id,'click',?,? FROM leads WHERE token=?",
     args: [new Date().toISOString(), JSON.stringify({ ua: userAgent.slice(0, 200) }), token],
   })
+  const [lead] = await all<{ product: string | null }>('SELECT product FROM leads WHERE token=?', [token])
+  return lead?.product ?? null
 }
 
 /** The latest finished pipeline run and how many runs there were in total. */

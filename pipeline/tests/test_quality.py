@@ -570,7 +570,7 @@ def test_local_only_projects_are_not_offered_a_cloud_api(topics, readme, expecte
 
 # a letter as the writer answered it for the open weights prompt
 OPEN_LETTER = ("Hi bob, in alice/gw: {code}\nDrex 2.0 has open weights (nace-ai/drex-v2.0) and picks among the options"
-               " you give it.\nNace's site: {link}\nIf you'd rather not hear from me, just say so.\n"
+               " you give it.\nThe weights on Hugging Face: {link}\nIf you'd rather not hear from me, just say so.\n"
                "P.S. Not from Nace \u2014 just doing a test project for a role there.")
 
 
